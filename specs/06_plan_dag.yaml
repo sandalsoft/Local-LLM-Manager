@@ -1,0 +1,153 @@
+version: "1.1"
+stage: "6B"
+artifact: "06_plan_dag"
+status: "LOCKED"
+precedence_applied: "HardConstraints > SecurityPrivacy > Goal > BusinessLogic > InterfaceContracts > ArchitecturalSimplicity"
+
+dag_validation:
+  acyclic: true
+  topological_order:
+    - "TRACK-A"
+    - "TRACK-B"
+    - "TRACK-F"
+    - "TRACK-C"
+    - "TRACK-D"
+    - "TRACK-E"
+
+tracks:
+  - id: "TRACK-A"
+    name: "Foundation SQLite Storage, Metadata Parser & OTel JSONL Telemetry"
+    depends_on: []
+    owned_files:
+      - "src/server/db/sqlite.ts"
+      - "src/server/telemetry/emitter.ts"
+      - "src/server/utils/model-metadata.ts"
+    contracts_consumed:
+      - "contracts/glossary.ts"
+      - "contracts/errors.ts"
+      - "contracts/telemetry.ts"
+    telemetry_events_emitted:
+      - "inventory.state.read"
+    tasks:
+      - id: "TASK-A1"
+        description: "Implement node:sqlite DatabaseSync WAL schema, repositories, scan cache, and monthly cloud-cost ledger."
+        requirement_ids: ["REQ-INV-002", "REQ-INV-008", "REQ-INT-003", "REQ-INT-006", "REQ-CHAT-005", "REQ-ECO-001"]
+      - id: "TASK-A2"
+        description: "Implement PII-scrubbing TelemetryEmitterContract appending JSONL records to ./logs/otel-traces.jsonl with 50 MB rotation."
+        requirement_ids: ["REQ-INV-002"]
+      - id: "TASK-A3"
+        description: "Implement deterministic model family, semantic version, parameter count, quantization quality rank, and 1.2x unified memory estimator."
+        requirement_ids: ["REQ-INV-007", "REQ-INT-004", "REQ-ING-003"]
+
+  - id: "TRACK-B"
+    name: "Static Malware Scanner & External Runtime/Network Port Adapters"
+    depends_on: []
+    owned_files:
+      - "src/server/security/malware-scanner.ts"
+      - "src/server/ports/default-ports.ts"
+    contracts_consumed:
+      - "contracts/glossary.ts"
+      - "contracts/errors.ts"
+      - "contracts/services.ts"
+      - "contracts/telemetry.ts"
+    telemetry_events_emitted:
+      - "security.malware_scan.completed"
+    tasks:
+      - id: "TASK-B1"
+        description: "Implement static GGUF/Safetensors header validator and Pickle v0-v5 + ZIP (.pt) opcode scanner enforcing module allowlist, 5000ms timeout fallback, SHA-256 digest, and SecurityScanTag."
+        requirement_ids: ["REQ-INV-003", "REQ-INV-005"]
+      - id: "TASK-B2"
+        description: "Implement default Ollama (:11434), llama-server (SIGSTOP/SIGCONT/SIGTERM), Hugging Face (?blobs=true&securityStatus=true + community GGUF lookup + HTTP Range), X syndication/oEmbed, optional cloud classifier, and host probe adapters."
+        requirement_ids: ["REQ-INV-001", "REQ-INV-006", "REQ-ING-001", "REQ-ING-003", "REQ-ING-004", "REQ-ING-006", "REQ-ECO-002", "REQ-ECO-004"]
+
+  - id: "TRACK-C"
+    name: "Inventory Lifecycle, Auto-Categorization & Smart Deprecation Services"
+    depends_on: ["TRACK-A", "TRACK-B"]
+    owned_files:
+      - "src/server/services/inventory-service.ts"
+      - "src/server/services/intelligence-service.ts"
+    contracts_consumed:
+      - "contracts/glossary.ts"
+      - "contracts/errors.ts"
+      - "contracts/services.ts"
+      - "contracts/telemetry.ts"
+    telemetry_events_emitted:
+      - "inventory.state.read"
+      - "inventory.refresh.completed"
+      - "lifecycle.transition.completed"
+      - "intelligence.classify.completed"
+      - "intelligence.deprecation.evaluated"
+    tasks:
+      - id: "TASK-C1"
+        description: "Implement InventoryServiceContract covering <=500ms snapshot, <=2000ms refresh, pause/resume/unload, 112 GB MemoryBudget warning/override, unsafe execution gate + 2-step SHA-256 override, ModelNote persistence, and confirmed-only weight deletion."
+        requirement_ids: ["REQ-INV-001", "REQ-INV-002", "REQ-INV-003", "REQ-INV-004", "REQ-INV-005", "REQ-INV-006", "REQ-INV-007", "REQ-INV-008", "REQ-ECO-003"]
+      - id: "TASK-C2"
+        description: "Implement CategorizationEngineContract (<50ms deterministic rules, <0.80 LLM fallback <=3000ms/<=$0.02, category_locked) and DeprecationEngineContract (same-family + cross-family +/-25% param tier DeprecationReview, Keep Both dismissal, and confirmed cleanup delegation)."
+        requirement_ids: ["REQ-INT-001", "REQ-INT-002", "REQ-INT-003", "REQ-INT-004", "REQ-INT-005", "REQ-INT-006"]
+
+  - id: "TRACK-D"
+    name: "Smart Link Ingestion, Concurrent Multi-Model Arena & Ecosystem Hub Services"
+    depends_on: ["TRACK-A", "TRACK-B", "TRACK-C"]
+    owned_files:
+      - "src/server/services/ingestion-service.ts"
+      - "src/server/services/arena-service.ts"
+      - "src/server/services/ecosystem-service.ts"
+    contracts_consumed:
+      - "contracts/glossary.ts"
+      - "contracts/errors.ts"
+      - "contracts/services.ts"
+      - "contracts/telemetry.ts"
+    telemetry_events_emitted:
+      - "ingestion.link.resolved"
+      - "ingestion.job.state_changed"
+      - "arena.turn.completed"
+      - "ecosystem.probe.completed"
+    tasks:
+      - id: "TASK-D1"
+        description: "Implement SmartIngestionServiceContract with HF/X link resolution, linkless post search confirmation, GGUF/Safetensors + community GGUF + 65% RAM VariantSelector, HF security filtering, 1.1x+10GB disk gate, and HTTP Range pause/resume/verify."
+        requirement_ids: ["REQ-ING-001", "REQ-ING-002", "REQ-ING-003", "REQ-ING-004", "REQ-ING-005", "REQ-ING-006"]
+      - id: "TASK-D2"
+        description: "Implement ArenaOrchestratorContract enforcing 1..4 models, strict simultaneous <=112 GB MemoryBudget fit (rejecting turns over budget without sequential fallback), concurrent streaming, 60s per-pane TTFT isolation, voting, and JSON/Markdown export."
+        requirement_ids: ["REQ-CHAT-001", "REQ-CHAT-002", "REQ-CHAT-003", "REQ-CHAT-004", "REQ-CHAT-005"]
+      - id: "TASK-D3"
+        description: "Implement EcosystemServiceContract with pre-seeded ComfyUI/OpenWebUI, 10s/1500ms health probes, contextual model-card deep-links, and 30s bounded launch commands with stderr capture."
+        requirement_ids: ["REQ-ECO-001", "REQ-ECO-002", "REQ-ECO-003", "REQ-ECO-004"]
+
+  - id: "TRACK-E"
+    name: "Unified System Container & Localhost Hono API/SSE Server"
+    depends_on: ["TRACK-C", "TRACK-D"]
+    owned_files:
+      - "src/system.ts"
+      - "src/server/app.ts"
+      - "src/server/main.ts"
+    contracts_consumed:
+      - "contracts/index.ts"
+    telemetry_events_emitted:
+      - "inventory.state.read"
+      - "arena.turn.completed"
+    tasks:
+      - id: "TASK-E1"
+        description: "Wire createLocalModelSystem in src/system.ts and build Hono REST + SSE endpoints bound strictly to 127.0.0.1:8420."
+        requirement_ids: ["REQ-INV-001", "REQ-INV-002", "REQ-ING-001", "REQ-CHAT-003", "REQ-ECO-002"]
+
+  - id: "TRACK-F"
+    name: "React 19 Control Plane UI (Inventory, Security Tags, Deprecation Banner, Smart Ingest, 4-Pane Arena, Ecosystem Hub)"
+    depends_on: []
+    owned_files:
+      - "index.html"
+      - "src/client/main.tsx"
+      - "src/client/styles.css"
+      - "src/client/api.ts"
+      - "src/client/App.tsx"
+      - "src/client/components/InventoryView.tsx"
+      - "src/client/components/SmartIngestModal.tsx"
+      - "src/client/components/ArenaView.tsx"
+      - "src/client/components/EcosystemBar.tsx"
+      - "src/client/components/ModelDetailDrawer.tsx"
+    contracts_consumed:
+      - "contracts/glossary.ts"
+    telemetry_events_emitted: []
+    tasks:
+      - id: "TASK-F1"
+        description: "Build responsive control-plane UI showing MemoryBudget gauge, category tabs, SecurityScanTag badges on every model card, DeprecationReview banners, Markdown notes drawer, <=2-click HF/X Smart Ingest modal, 1-to-4 pane simultaneous Arena with TTFT/tok/s & voting, and ComfyUI/OpenWebUI Ecosystem Hub bar."
+        requirement_ids: ["REQ-INV-002", "REQ-INV-003", "REQ-INV-008", "REQ-INT-005", "REQ-ING-001", "REQ-ING-003", "REQ-CHAT-001", "REQ-CHAT-005", "REQ-ECO-003"]

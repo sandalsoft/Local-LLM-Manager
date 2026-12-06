@@ -1,0 +1,52 @@
+schema_version: "1.0"
+stage: 1
+artifact: "01_goal"
+status: "LOCKED"
+
+north_star: >
+  Provide a single-user localhost web control plane to inventory, categorize,
+  smart-download from Hugging Face or X links, chat/compare side-by-side (LLM Arena),
+  annotate, and lifecycle-manage local AI models across Ollama, llama.cpp, and local
+  model directories, with live health status and deep-links to sibling local UIs
+  such as ComfyUI and OpenWebUI.
+
+user_journey:
+  - "Open dashboard on 127.0.0.1 to inspect all downloaded, running, paused, and deprecated models within 500ms p95."
+  - "Filter models by auto-detected category (general_purpose, coding, vision, image_generation, video_generation, audio, embedding, reasoning) and attach persistent markdown notes."
+  - "Paste a Hugging Face URL or X post URL containing a model reference; review the hardware-fitted variant/quantization recommendation within 3000ms p95 and trigger download in <= 2 clicks."
+  - "Review older models automatically flagged as deprecated when a newly ingested model supersedes them, and optionally confirm weight unloading and disk removal."
+  - "Start a single-model chat or 2-to-4 model concurrent LLM Arena session within Apple Silicon unified memory safety bounds."
+  - "Check live port health of external local UIs (ComfyUI, OpenWebUI) and open them in 1 click."
+
+target_actors_and_collaboration_model:
+  primary_actor: "solo_local_operator"
+  collaboration_model: "single_user_localhost_only"
+  authentication: "none_required_on_loopback"
+
+target_surface_and_form_factor:
+  primary_surface: "desktop_first_responsive_web_ui"
+  network_binding: "127.0.0.1"
+  managed_backends:
+    - "ollama_http_daemon"
+    - "llama_cpp_server_and_gguf_dirs"
+    - "scanned_local_model_directories"
+    - "pluggable_adapter_interface_for_mlx_and_lmstudio"
+
+measurable_success_metrics:
+  - id: "METRIC-INV-001"
+    metric: "Full inventory scan across Ollama, configured GGUF directories, and scanned model folders completes within 2000ms p95 with 100% discovered file/model coverage."
+  - id: "METRIC-CAT-001"
+    metric: "Automatic model categorization achieves >= 90% accuracy on canonical test fixtures with deterministic user override persistence."
+  - id: "METRIC-ING-001"
+    metric: "Pasted Hugging Face or X post URL resolves to a hardware-fitted quantization recommendation in <= 3000ms p95 and initiates download in <= 2 user clicks."
+  - id: "METRIC-ARENA-001"
+    metric: "Concurrent streaming chat across 1 to 4 selected models executes without exceeding configured unified memory safety ceiling."
+
+## Out of Scope
+out_of_scope_non_goals:
+  - "Fine-tuning, LoRA training, or dataset preparation"
+  - "RAG document ingestion, chunking, or vector database hosting"
+  - "Multi-node distributed inference cluster orchestration"
+  - "Built-in node-based image or video generation canvas (delegated to ComfyUI or external local UIs)"
+  - "Unconfirmed automatic deletion of model weight files on disk"
+  - "Multi-tenant user accounts or public internet exposure"

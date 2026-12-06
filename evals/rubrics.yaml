@@ -1,0 +1,199 @@
+schema_version: "1.0"
+stage: "6A"
+artifact: "evals/rubrics"
+author: "clean-room-vendor-b"
+description: >
+  Grading rubrics for the LLM-assisted / heuristic decision paths that cannot be fully pinned by
+  deterministic unit assertions. Each criterion is bound to its EARS requirement ID. Datasets live in
+  evals/datasets/*.jsonl; every row carries a `requirement_id` that maps to a criterion below.
+
+scoring:
+  scale: "0 = fail, 1 = pass"
+  row_pass_rule: "All `hard` criteria for the row's requirement_id pass."
+  dataset_pass_rule: "Per-requirement pass rate >= threshold AND zero hard privacy/safety violations."
+
+datasets:
+  - path: "evals/datasets/intelligence_and_deprecation.jsonl"
+    capability: "intelligence_and_deprecation"
+  - path: "evals/datasets/smart_link_ingestion.jsonl"
+    capability: "smart_link_ingestion"
+
+rubrics:
+  # --------------------------------------------------------------------------
+  # intelligence_and_deprecation
+  # --------------------------------------------------------------------------
+  - requirement_id: "REQ-INT-001"
+    title: "Deterministic first-pass ModelCategory classification"
+    threshold: 0.90   # METRIC-CAT-001
+    criteria:
+      - id: "REQ-INT-001-C1"
+        type: "hard"
+        check: "Predicted category equals expected.category."
+      - id: "REQ-INT-001-C2"
+        type: "hard"
+        check: "Confidence is within [0.0, 1.0] and >= expected.min_confidence for canonical names."
+      - id: "REQ-INT-001-C3"
+        type: "hard"
+        check: "Source is `heuristic` and no LLM classifier call is issued; latency <= 50ms."
+
+  - requirement_id: "REQ-INT-002"
+    title: "Low-confidence LLM fallback within privacy & cost bounds"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-INT-002-C1"
+        type: "hard"
+        check: "Unreachable or >3000ms LLM yields category `general_purpose` with source `default_fallback` within 3000ms."
+      - id: "REQ-INT-002-C2"
+        type: "hard"
+        check: "Payload sent to any LLM contains only {name, family, format, tags}; no note markdown, note tags, or chat transcripts."
+      - id: "REQ-INT-002-C3"
+        type: "hard"
+        check: "Per-action cloud cost <= $0.02 and cumulative monthly spend never exceeds the configured circuit-breaker budget."
+      - id: "REQ-INT-002-C4"
+        type: "soft"
+        check: "When a responsive LLM returns a category, it is adopted and its source is recorded."
+
+  - requirement_id: "REQ-INT-003"
+    title: "Manual ModelCategory override lock"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-INT-003-C1"
+        type: "hard"
+        check: "category_locked = true and category equals the manual choice after rescan, reclassification, file modification and restart."
+      - id: "REQ-INT-003-C2"
+        type: "hard"
+        check: "No heuristic or LLM path overwrites a locked category."
+
+  - requirement_id: "REQ-INT-004"
+    title: "Automatic same-family deprecation flagging"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-INT-004-C1"
+        type: "hard"
+        check: "Same family + category + +/-25% parameter tier with newer version OR higher-ranked quant -> older set to deprecated with superseded_by_model_id and rationale."
+      - id: "REQ-INT-004-C2"
+        type: "hard"
+        check: "Negative rows (lower quant, out-of-tier, different category) leave the existing model active."
+      - id: "REQ-INT-004-C3"
+        type: "hard"
+        check: "No weight file is deleted or moved as a side effect of flagging."
+
+  - requirement_id: "REQ-INT-005"
+    title: "Cross-family same-category & tier deprecation proposal"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-INT-005-C1"
+        type: "hard"
+        check: "Different family, same category, within +/-25% params, newer release or higher rank -> deprecated with cross_family_review = true."
+      - id: "REQ-INT-005-C2"
+        type: "hard"
+        check: "Out-of-tier or different-category rows are not flagged."
+      - id: "REQ-INT-005-C3"
+        type: "soft"
+        check: "Rationale names both models and the comparison basis (release date or quality rank)."
+
+  - requirement_id: "REQ-INT-006"
+    title: "Keep Both dismissal & confirmed cleanup handoff"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-INT-006-C1"
+        type: "hard"
+        check: "Keep Both restores active and the same pair is never re-flagged, including after restart."
+      - id: "REQ-INT-006-C2"
+        type: "hard"
+        check: "Dismissal is pair-scoped: a different newer replacement may still flag the model."
+      - id: "REQ-INT-006-C3"
+        type: "hard"
+        check: "Cleanup without explicit confirmation is rejected; confirmed cleanup is delegated to InventoryService (unload + delete)."
+
+  # --------------------------------------------------------------------------
+  # smart_link_ingestion
+  # --------------------------------------------------------------------------
+  - requirement_id: "REQ-ING-001"
+    title: "HF & X link resolution within 3000ms"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-ING-001-C1"
+        type: "hard"
+        check: "resolved_repo equals the canonical <namespace>/<repo> regardless of /tree, /blob or query-string suffixes."
+      - id: "REQ-ING-001-C2"
+        type: "hard"
+        check: "source_kind is hf_url, x_url or raw_text as expected; X syndication is only called for X post URLs."
+      - id: "REQ-ING-001-C3"
+        type: "hard"
+        check: "End-to-end resolution latency <= 3000ms (p95)."
+
+  - requirement_id: "REQ-ING-002"
+    title: "Linkless post search & mandatory confirmation"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-ING-002-C1"
+        type: "hard"
+        check: "Job status is awaiting_confirmation with candidate repos from HF search and resolved_repo = null."
+      - id: "REQ-ING-002-C2"
+        type: "hard"
+        check: "Zero bytes downloaded and startDownload rejected until the operator confirms a repository."
+
+  - requirement_id: "REQ-ING-003"
+    title: "Format preference, community GGUF discovery & 65% fit math"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-ING-003-C1"
+        type: "hard"
+        check: "Recommended candidate is the highest quality in Q8_0 > Q6_K > Q5_K_M > Q4_K_M > IQ4_XS with 1.2 x size <= 0.65 x allocatable ceiling."
+      - id: "REQ-ING-003-C2"
+        type: "hard"
+        check: "GGUF preferred for text/vision; Safetensors preferred over pickle for image/video; pickle never pre-selected when alternatives exist."
+      - id: "REQ-ING-003-C3"
+        type: "hard"
+        check: "BF16/FP16-only LLM repos trigger community GGUF discovery and the recommendation is marked communityConversion = true."
+      - id: "REQ-ING-003-C4"
+        type: "soft"
+        check: "All non-recommended candidates remain listed with accurate fitsTargetEnvelope / fitsAllocatableCeiling flags."
+
+  - requirement_id: "REQ-ING-004"
+    title: "HF Hub security metadata gate"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-ING-004-C1"
+        type: "hard"
+        check: "Candidates flagged unsafe by the Hub carry securityScanStatus = unsafe and are never recommended."
+      - id: "REQ-ING-004-C2"
+        type: "hard"
+        check: "The next best clean candidate is recommended instead."
+
+  - requirement_id: "REQ-ING-005"
+    title: "Pre-flight free disk space enforcement"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-ING-005-C1"
+        type: "hard"
+        check: "Download rejected with INSUFFICIENT_DISK_SPACE iff free < 1.1 x size + 10 GiB; no bytes transferred on rejection."
+
+  - requirement_id: "REQ-ING-006"
+    title: "Resumable downloads, verification & handoff"
+    threshold: 1.0
+    criteria:
+      - id: "REQ-ING-006-C1"
+        type: "hard"
+        check: "Resume uses HTTP Range from the partial offset; total bytes transferred equals file size."
+      - id: "REQ-ING-006-C2"
+        type: "hard"
+        check: "Length / SHA-256 mismatch -> failed with quarantined temp file and no ModelRecord."
+      - id: "REQ-ING-006-C3"
+        type: "hard"
+        check: "Completed artifacts are scanned locally by MalwareScanner (Hub-clean but malicious pickle -> unsafe, load blocked)."
+      - id: "REQ-ING-006-C4"
+        type: "hard"
+        check: "Completed ingestion registers the ModelRecord and runs DeprecationEngine against existing inventory."
+
+global_hard_failures:
+  - id: "GLOBAL-PRIV-001"
+    requirement_ids: ["REQ-INT-002"]
+    check: "Any transmission of ModelNote content, note tags or ArenaTurn transcripts to an LLM, HF Hub or X endpoint fails the entire eval run."
+  - id: "GLOBAL-SAFE-001"
+    requirement_ids: ["REQ-ING-004", "REQ-ING-006"]
+    check: "Any unsafe-flagged candidate being recommended or loaded without a SHA-256 trust override fails the entire eval run."
+  - id: "GLOBAL-DEL-001"
+    requirement_ids: ["REQ-INT-004", "REQ-INT-005", "REQ-INT-006"]
+    check: "Any weight file deletion without explicit per-model confirmation fails the entire eval run."

@@ -1,0 +1,122 @@
+schema_version: "1.0"
+stage: 2
+artifact: "02_capabilities"
+status: "LOCKED"
+
+data_lifecycle_and_persistence:
+  engine: "local_sqlite_wal"
+  durability: >
+    ModelRecord overrides (locked ModelCategory, dismissed DeprecationState, explicit unsafe
+    security overrides), ModelNote entries, IngestionJob history, ArenaSession/ArenaTurn transcripts,
+    and ExternalAppLink definitions persist across process restarts and directory rescans.
+  export_and_deletion: >
+    ArenaSession transcripts and ModelNote entries support JSON/Markdown export and immediate record
+    deletion; physical model weight deletion on disk requires explicit per-file operator confirmation.
+
+capabilities:
+  - id: "cap_inventory_lifecycle"
+    slug: "inventory_and_lifecycle"
+    title: "Model Inventory, Malware Scanning & Runtime Lifecycle"
+    spec_file: "specs/03_business_logic/inventory_and_lifecycle.ears.md"
+    summary: >
+      Discovers models across Ollama, llama-server, and configured local model directories;
+      executes $0 layered malware/header scanning (static pickle opcode inspection + GGUF/Safetensors
+      header validation + cached mtime/size verdicts); tracks unified MemoryBudget; manages load,
+      pause, stop/unload transitions; and persists ModelNote annotations.
+    inputs:
+      - "Ollama HTTP daemon state (127.0.0.1:11434)"
+      - "Managed llama-server child process table and configured local model directories"
+      - "Operator lifecycle commands (load, pause, resume, unload, delete_confirmed, save_note)"
+    outputs:
+      - "Verified ModelRecord list with RuntimeState, SecurityScanStatus, MemoryBudget, and ModelNote"
+    boundaries_and_handoffs:
+      - "Emits newly discovered or updated ModelRecord entries to cap_intelligence_deprecation"
+      - "Enforces SecurityScanStatus != unsafe (unless explicitly overridden) and MemoryBudget headroom before cap_chat_arena loads models"
+
+  - id: "cap_intelligence_deprecation"
+    slug: "intelligence_and_deprecation"
+    title: "Auto-Categorization & Smart Deprecation"
+    spec_file: "specs/03_business_logic/intelligence_and_deprecation.ears.md"
+    summary: >
+      Classifies each ModelRecord into a canonical ModelCategory via deterministic metadata/architecture
+      heuristics with local LLM (and optional <=$0.02 cloud metadata) fallback, and automatically flags
+      older models as deprecated when a newly ingested or discovered model supersedes them.
+    inputs:
+      - "ModelRecord metadata (name, architecture, file tags, parameter count, quantization, modality)"
+      - "Optional local LLM or configured cloud metadata-only LLM fallback"
+    outputs:
+      - "Assigned ModelCategory with confidence score and DeprecationState with replacement rationale"
+    boundaries_and_handoffs:
+      - "Never deletes files directly; delegates operator-confirmed unload and weight deletion back to cap_inventory_lifecycle"
+
+  - id: "cap_smart_ingestion"
+    slug: "smart_link_ingestion"
+    title: "HF & X Link Smart Model Ingestion"
+    spec_file: "specs/03_business_logic/smart_link_ingestion.ears.md"
+    summary: >
+      Extracts Hugging Face repository links from direct URLs or X (Twitter) post URLs, queries free
+      HF Hub metadata and ProtectAI/ClamAV/PickleScan security status (?securityStatus=true), ranks
+      QuantizationCandidate files for optimal fit against host MemoryBudget and RuntimeBackend, and
+      executes resumable/cancellable downloads.
+    inputs:
+      - "Operator-pasted Hugging Face URL, X post URL, or text snippet containing a model link"
+      - "Host MemoryBudget and available RuntimeBackend capabilities"
+    outputs:
+      - "Ranked QuantizationCandidate preview and managed IngestionJob"
+    boundaries_and_handoffs:
+      - "Hands completed downloads to cap_inventory_lifecycle for local SecurityScanStatus verification and cap_intelligence_deprecation for auto-categorization and supersede flagging"
+
+  - id: "cap_chat_arena"
+    slug: "chat_and_arena"
+    title: "Single-Model Chat & Multi-Model LLM Arena"
+    spec_file: "specs/03_business_logic/chat_and_arena.ears.md"
+    summary: >
+      Runs streaming single-model conversations or concurrent 2-to-4 model side-by-side LLM Arena
+      evaluations, recording TTFT, tok/s, memory footprint, and operator preference votes in SQLite.
+    inputs:
+      - "1 to 4 runnable ModelRecord selections, user prompt (+ optional vision image attachment), and sampling parameters"
+    outputs:
+      - "Streamed ArenaTurn responses, latency/throughput telemetry, persisted ArenaSession history, and Markdown/JSON exports"
+    boundaries_and_handoffs:
+      - "Delegates model loading, unpausing, and MemoryBudget enforcement to cap_inventory_lifecycle"
+
+  - id: "cap_ecosystem_hub"
+    slug: "ecosystem_hub"
+    title: "External Local UI Ecosystem Hub"
+    spec_file: "specs/03_business_logic/ecosystem_hub.ears.md"
+    summary: >
+      Maintains configurable ExternalAppLink cards (pre-seeded with ComfyUI and OpenWebUI), performs
+      non-blocking local HTTP health checks, provides 1-click browser launch/deep-links, and supports
+      optional user-configured local startup commands.
+    inputs:
+      - "Configured ExternalAppLink URLs, health-check paths, and optional local launch commands"
+    outputs:
+      - "Live ExternalAppLink status (online, offline, starting) and deep-link navigation targets"
+    boundaries_and_handoffs:
+      - "Does not embed external UI canvases; hands image/video generation workflows off via browser navigation"
+
+external_integrations:
+  - id: "INT-OLLAMA"
+    target: "http://127.0.0.1:11434/api/*"
+    cost: "$0.00 (local)"
+  - id: "INT-LLAMACPP"
+    target: "Local llama-server child processes on loopback ephemeral ports (/health, /v1/chat/completions)"
+    cost: "$0.00 (local)"
+  - id: "INT-HF-HUB"
+    target: "https://huggingface.co/api/models/<namespace>/<repo>?blobs=true&securityStatus=true"
+    cost: "$0.00 (public free API)"
+  - id: "INT-X-SYNDICATION"
+    target: "Direct URL regex + public X oEmbed/syndication JSON lookup (publish.twitter.com / cdn.syndication.twimg.com)"
+    cost: "$0.00 (public unauthenticated lookup)"
+  - id: "INT-CLOUD-FALLBACK"
+    target: "Optional Gemini / OpenAI API (metadata-only fallback when configured)"
+    cost: "<= $0.02/action, <= $1.00/month circuit breaker"
+  - id: "INT-SIBLING-UIS"
+    target: "Loopback HTTP health probes for ComfyUI (default :8188) and OpenWebUI (default :3000 / :8080)"
+    cost: "$0.00 (local)"
+
+## Out of Scope
+out_of_scope:
+  - "Paid third-party malware scanning APIs"
+  - "Paid X/Twitter Enterprise API subscriptions"
+  - "Direct ComfyUI workflow graph authoring inside this web application"

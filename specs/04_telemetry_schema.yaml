@@ -1,0 +1,128 @@
+schema_version: "1.0"
+stage: 4
+artifact: "04_telemetry_schema"
+status: "LOCKED"
+
+sink:
+  type: "jsonl_file"
+  path: "./logs/otel-traces.jsonl"
+  max_file_size_bytes: 52428800 # 50 MB rotation threshold
+  pii_policy: >
+    Scrub raw user chat prompt text and personal ModelNote prose from telemetry spans;
+    emit only structural counts, token rates, model IDs, latency durations, memory bytes,
+    security scan verdicts, and estimated USD cost.
+
+envelope_schema:
+  required_fields:
+    - "timestamp"          # ISO-8601 UTC string
+    - "trace_id"           # 32-hex OpenTelemetry trace ID
+    - "span_id"            # 16-hex OpenTelemetry span ID
+    - "event_name"         # Canonical event identifier below
+    - "capability"         # Capability slug from 02_capabilities.yaml
+    - "severity"           # INFO | WARN | ERROR
+    - "duration_ms"        # Non-negative number
+    - "attributes"         # Strongly-typed per-event attributes
+
+events:
+  - event_name: "inventory.state.read"
+    capability: "inventory_and_lifecycle"
+    slo_bound_ms: 500
+    attributes:
+      model_count: "number"
+      running_count: "number"
+      paused_count: "number"
+      allocated_ram_bytes: "number"
+      allocatable_ceiling_bytes: "number"
+
+  - event_name: "inventory.refresh.completed"
+    capability: "inventory_and_lifecycle"
+    slo_bound_ms: 2000
+    attributes:
+      discovered_count: "number"
+      ollama_reachable: "boolean"
+      scanned_directories_count: "number"
+
+  - event_name: "security.malware_scan.completed"
+    capability: "inventory_and_lifecycle"
+    slo_bound_ms: 5000
+    attributes:
+      model_id: "string"
+      scan_status: "pending | scanning | clean | warning | unsafe | unverified"
+      scan_tag: "gguf-verified | safetensors-verified | pickle-clean | pickle-unsafe | hf-verified | scan-warning | unverified"
+      flagged_globals_count: "number"
+
+  - event_name: "lifecycle.transition.completed"
+    capability: "inventory_and_lifecycle"
+    attributes:
+      model_id: "string"
+      backend: "ollama | llama_cpp | local_directory"
+      action: "load | pause | resume | unload | delete_weights"
+      from_state: "string"
+      to_state: "string"
+      memory_override_used: "boolean"
+
+  - event_name: "intelligence.classify.completed"
+    capability: "intelligence_and_deprecation"
+    slo_bound_ms: 3000
+    attributes:
+      model_id: "string"
+      assigned_category: "string"
+      confidence: "number"
+      source: "heuristic | local_llm | cloud_fallback | default_fallback | manual_override"
+      estimated_cloud_cost_usd: "number"
+
+  - event_name: "intelligence.deprecation.evaluated"
+    capability: "intelligence_and_deprecation"
+    attributes:
+      trigger_model_id: "string"
+      deprecated_count: "number"
+      cross_family_count: "number"
+
+  - event_name: "ingestion.link.resolved"
+    capability: "smart_link_ingestion"
+    slo_bound_ms: 3000
+    attributes:
+      source_kind: "hf_url | x_url | raw_text"
+      resolved_repo: "string"
+      candidate_count: "number"
+      recommended_variant: "string"
+      community_gguf_used: "boolean"
+      estimated_cloud_cost_usd: "number"
+
+  - event_name: "ingestion.job.state_changed"
+    capability: "smart_link_ingestion"
+    attributes:
+      job_id: "string"
+      status: "resolving | awaiting_confirmation | downloading | paused | verifying | completed | failed | cancelled"
+      bytes_downloaded: "number"
+      total_bytes: "number"
+
+  - event_name: "arena.turn.completed"
+    capability: "chat_and_arena"
+    attributes:
+      session_id: "string"
+      turn_id: "string"
+      model_count: "number"
+      combined_ram_bytes: "number"
+      pane_metrics: "array<{model_id: string, ttft_ms: number | null, tokens_per_sec: number, status: string}>"
+
+  - event_name: "ecosystem.probe.completed"
+    capability: "ecosystem_hub"
+    slo_bound_ms: 1500
+    attributes:
+      app_id: "string"
+      status: "online | offline | starting"
+      http_status: "number | null"
+
+stage_8_triage_triggers:
+  - condition: "duration_ms > slo_bound_ms on >= 3 events within 5m"
+    default_tier: "Tier 1 (Autonomous performance optimization if contracts untouched) or Tier 2 (if architectural)"
+  - condition: "estimated_cloud_cost_usd > 0.02 or monthly_total_usd >= 1.00"
+    default_tier: "Tier 1 (Circuit breaker enforcement & prompt compaction)"
+  - condition: "severity == ERROR"
+    default_tier: "Shadow eval candidate capture in ./evals/candidates/"
+
+## Out of Scope
+out_of_scope:
+  - "External cloud APM exporters (Datadog, New Relic, Honeycomb)"
+  - "Logging raw chat prompts, responses, or ModelNote contents"

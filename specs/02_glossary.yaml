@@ -1,0 +1,138 @@
+schema_version: "1.0"
+stage: 2
+artifact: "02_glossary"
+status: "LOCKED"
+
+terms:
+  - term: "ModelRecord"
+    definition: >
+      Canonical persistent catalog entry representing a discovered or ingested AI model weight
+      artifact (or Ollama manifest) with its runtime state, category, deprecation state, security
+      scan verdict, estimated unified memory footprint, and user annotations.
+
+  - term: "RuntimeBackend"
+    enum_values:
+      - "ollama"
+      - "llama_cpp"
+      - "local_directory"
+    definition: >
+      Execution or storage provider managing a ModelRecord: Ollama HTTP daemon (:11434),
+      managed llama-server process over local GGUF weights, or scanned local filesystem directory
+      (e.g., ComfyUI checkpoints, safetensors, MLX folders).
+
+  - term: "RuntimeState"
+    enum_values:
+      - "downloaded"
+      - "loading"
+      - "running"
+      - "paused"
+      - "stopping"
+      - "error"
+    definition: >
+      Live execution lifecycle state of a ModelRecord on the host machine.
+
+  - term: "ModelCategory"
+    enum_values:
+      - "general_purpose"
+      - "coding"
+      - "reasoning"
+      - "vision"
+      - "image_generation"
+      - "video_generation"
+      - "audio"
+      - "embedding"
+    definition: >
+      Primary functional modality or specialization assigned automatically (and optionally locked
+      by the operator) to each ModelRecord.
+
+  - term: "DeprecationState"
+    enum_values:
+      - "active"
+      - "deprecated"
+    definition: >
+      Lifecycle relevance indicator marking whether a ModelRecord is active or superseded by a
+      newer/higher-quality ModelRecord (`superseded_by_model_id`).
+
+  - term: "SecurityScanStatus"
+    enum_values:
+      - "pending"
+      - "scanning"
+      - "clean"
+      - "warning"
+      - "unsafe"
+      - "unverified"
+    definition: >
+      Malware and deserialization safety verdict derived from static pickle opcode analysis,
+      GGUF/Safetensors structural header validation, and free Hugging Face Hub security metadata.
+
+  - term: "SecurityScanTag"
+    enum_values:
+      - "gguf-verified"
+      - "safetensors-verified"
+      - "pickle-clean"
+      - "pickle-unsafe"
+      - "hf-verified"
+      - "scan-warning"
+      - "unverified"
+    definition: >
+      Human-visible classification badge displayed on every ModelRecord card/image in the inventory
+      summarizing the artifact format and malware scan result.
+
+  - term: "DeprecationReview"
+    definition: >
+      Banner/record attached when a newly discovered or ingested ModelRecord supersedes an existing
+      same-family or cross-family same-category/size-tier ModelRecord, presenting replacement rationale,
+      "Keep Both (Dismiss)", and confirmed "Unload & Delete Old Weights" actions.
+
+  - term: "ModelNote"
+    definition: >
+      User-authored Markdown note and optional string tags persisted against a ModelRecord across
+      filesystem rescans and runtime restarts.
+
+  - term: "IngestionJob"
+    enum_values:
+      - "resolving"
+      - "awaiting_confirmation"
+      - "downloading"
+      - "paused"
+      - "verifying"
+      - "completed"
+      - "failed"
+      - "cancelled"
+    definition: >
+      Tracked workflow triggered by a pasted Hugging Face URL or X post URL that resolves candidate
+      variants, downloads the selected artifact, verifies safety, and triggers catalog registration.
+
+  - term: "QuantizationCandidate"
+    definition: >
+      A specific downloadable weight variant (e.g., Q4_K_M, Q6_K, Q8_0, FP16, safetensors) scored
+      against host Apple Silicon unified memory headroom, backend compatibility, and quality rank.
+
+  - term: "ArenaSession"
+    definition: >
+      Persistent chat conversation supporting 1 active ModelRecord (standard chat) or 2 to 4
+      concurrent ModelRecords (side-by-side LLM Arena comparison).
+
+  - term: "ArenaTurn"
+    definition: >
+      A single prompt-and-multi-response exchange within an ArenaSession recording streamed text,
+      time-to-first-token (TTFT), tokens-per-second (tok/s), peak memory, and optional operator preference vote.
+
+  - term: "ExternalAppLink"
+    enum_values:
+      - "online"
+      - "offline"
+      - "starting"
+    definition: >
+      Configured integration entry for a sibling local web UI (such as ComfyUI or OpenWebUI) with
+      loopback/local URL, HTTP health check status, deep-link template, and optional launch command.
+
+  - term: "MemoryBudget"
+    definition: >
+      Host Apple Silicon unified memory accounting structure tracking total physical RAM (128 GB baseline),
+      configured OS safety reserve (default 16 GB), active model allocations, and remaining allocatable bytes.
+
+## Out of Scope
+out_of_scope:
+  - "Multi-user RBAC roles, tenant workspaces, or cloud account identities"
+  - "Training checkpoints, dataset splits, or vector index shard entities"

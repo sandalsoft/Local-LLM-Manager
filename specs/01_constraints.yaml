@@ -1,0 +1,64 @@
+schema_version: "1.0"
+stage: 1
+artifact: "01_constraints"
+status: "LOCKED"
+mandated_stack: "deferred_to_stage_4"
+
+precedence_order:
+  - "1_hard_constraints"
+  - "2_security_and_privacy"
+  - "3_goal"
+  - "4_business_logic"
+  - "5_interface_contracts"
+  - "6_architectural_simplicity"
+
+constraints:
+  - constraint_id: "CONST-HW-001"
+    category: "hardware"
+    tier: "1_hard_constraints"
+    description: >
+      Target macOS Apple Silicon unified memory architecture (host baseline: Apple M5 Max,
+      128 GB physical unified memory). Maintain a configurable OS memory reserve (default 16 GB;
+      max allocatable model pool 112 GB by default) and block or warn before loading concurrent
+      models whose estimated footprint exceeds available unified memory headroom.
+
+  - constraint_id: "CONST-PRIV-001"
+    category: "privacy"
+    tier: "2_security_and_privacy"
+    description: >
+      Bind HTTP/WebSocket listeners strictly to 127.0.0.1. Never delete model weight files on disk
+      without explicit per-action user confirmation. Use deterministic local rules and local LLM
+      inference first for link extraction, categorization, and deprecation analysis; permit optional
+      cloud LLM fallback (Gemini or OpenAI) only when an API key is explicitly configured, sending
+      exclusively public model/link metadata and never user chat transcripts or personal model notes.
+
+  - constraint_id: "CONST-LAT-001"
+    category: "latency"
+    tier: "1_hard_constraints"
+    description: >
+      Cached/polled dashboard state endpoints SHALL respond within 500ms p95. Full local runtime and
+      directory inventory scan SHALL complete within 2000ms p95. Pasted Hugging Face or X post link
+      resolution to recommended quantization preview SHALL complete within 3000ms p95 (excluding
+      optional cloud LLM fallback network timeout capped at 5000ms).
+
+  - constraint_id: "CONST-COST-001"
+    category: "cost"
+    tier: "1_hard_constraints"
+    description: >
+      Default external API spend SHALL be $0.00 USD when cloud fallback is disabled. When optional
+      cloud LLM fallback is enabled, estimated spend per link-parse, categorization, or deprecation
+      evaluation SHALL NOT exceed $0.02 USD, enforced with a local monthly budget circuit breaker
+      defaulting to $1.00 USD.
+
+  - constraint_id: "CONST-STACK-001"
+    category: "stack"
+    tier: "6_architectural_simplicity"
+    mandated_stack: "deferred_to_stage_4"
+    description: >
+      Technology stack is deferred to Stage 4 Architecture Synthesis, where the optimal local
+      process, storage, and UI stack will be selected and justified against CONST-HW-001 through CONST-COST-001.
+
+## Out of Scope
+out_of_scope:
+  - "Cloud-hosted database or external telemetry SaaS dependencies"
+  - "Privileged root/sudo daemon installation requirements"
