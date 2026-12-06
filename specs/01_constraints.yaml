@@ -26,7 +26,11 @@ constraints:
     category: "privacy"
     tier: "2_security_and_privacy"
     description: >
-      Bind HTTP/WebSocket listeners strictly to 127.0.0.1. Never delete model weight files on disk
+      Bind the HTTP/WebSocket control plane so loopback and RFC1918 10.0.0.0/8 clients can
+      reach it (default listen address 0.0.0.0, configurable via HOST). Enforce a request-level
+      allowlist (default 127.0.0.0/8, ::1, 10.0.0.0/8, configurable via ALLOWED_CIDRS) using the
+      real socket remote address, never X-Forwarded-For, and reject every other client with 403.
+      Do not expose the control plane to the public internet or tunnels. Never delete model weight files on disk
       without explicit per-action user confirmation. Use deterministic local rules and local LLM
       inference first for link extraction, categorization, and deprecation analysis; permit optional
       cloud LLM fallback (Gemini or OpenAI) only when an API key is explicitly configured, sending

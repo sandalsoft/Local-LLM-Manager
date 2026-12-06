@@ -127,7 +127,7 @@ tracks:
       - "arena.turn.completed"
     tasks:
       - id: "TASK-E1"
-        description: "Wire createLocalModelSystem in src/system.ts and build Hono REST + SSE endpoints bound strictly to 127.0.0.1:8420."
+        description: "Wire createLocalModelSystem in src/system.ts and build Hono REST + SSE endpoints on HOST (default 0.0.0.0:8420) with a loopback + 10.0.0.0/8 client allowlist."
         requirement_ids: ["REQ-INV-001", "REQ-INV-002", "REQ-ING-001", "REQ-CHAT-003", "REQ-ECO-002"]
 
   - id: "TRACK-F"

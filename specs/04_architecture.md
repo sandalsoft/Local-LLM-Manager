@@ -5,7 +5,7 @@
 | Layer | Technology | Justification Against `01_constraints.yaml` |
 | :--- | :--- | :--- |
 | **Language & Contracts** | **TypeScript 5.x (`strict: true`) + `zod`** | Shares zero-implementation `/contracts/*.ts` verbatim across server, React UI, and Vitest suite (`tsc --noEmit`). Eliminates cross-language serialization drift. |
-| **HTTP & Streaming Server** | **Node.js 26 + `hono` + `@hono/node-server`** | Binds strictly to `127.0.0.1:8420` (`CONST-PRIV-001`). Sub-millisecond routing overhead keeps cached inventory responses well under `500ms p95` (`CONST-LAT-001`). Native `ReadableStream` SSE powers 4-pane concurrent `ArenaSession` streaming. |
+| **HTTP & Streaming Server** | **Node.js 26 + `hono` + `@hono/node-server`** | Binds to `0.0.0.0:8420` by default (`HOST` configurable) and serves only loopback plus `10.0.0.0/8` clients via a socket-address allowlist (`CONST-PRIV-001`). Sub-millisecond routing overhead keeps cached inventory responses well under `500ms p95` (`CONST-LAT-001`). Native `ReadableStream` SSE powers 4-pane concurrent `ArenaSession` streaming. |
 | **Persistence** | **Node Built-in `node:sqlite` (`DatabaseSync`, WAL mode)** | Zero native C++ compilation (`node-gyp` free), single-file durability at `./data/llm-manager.sqlite`, synchronous prepared statements (<2ms read latency). |
 | **Malware & Header Scanner** | **Pure-TS Binary Inspector + `fflate` (ZIP central dir/stream)** | Parses GGUF (`0x46554747`), Safetensors (`uint64_le` JSON header), and Pickle v0–v5 opcode streams (`GLOBAL`, `STACK_GLOBAL`, `INST`, `REDUCE`) statically in memory (<30ms) without executing arbitrary Python code (`CONST-PRIV-001`, `CONST-COST-001`). |
 | **Frontend UI** | **React 19 + Vite + Tailwind CSS v4 + `@tanstack/react-query` + `react-markdown` + `lucide-react`** | Responsive desktop-first control plane with cached optimistic queries, side-by-side 1–4 pane Arena grid, Markdown notes/transcripts, and visible `SecurityScanTag` badges. |
@@ -16,8 +16,8 @@
 
 ```mermaid
 flowchart TD
-    UI["React 19 Control Plane (Vite / Static served on 127.0.0.1:8420)"]
-    API["Hono API + SSE Server (127.0.0.1:8420)"]
+    UI["React 19 Control Plane (Vite / Static served on :8420, loopback + 10.0.0.0/8)"]
+    API["Hono API + SSE Server (:8420, allowlisted clients only)"]
     DB[("node:sqlite WAL (./data/llm-manager.sqlite)")]
     LOG[("OTel JSONL Sink (./logs/otel-traces.jsonl)")]
 
@@ -67,5 +67,5 @@ flowchart TD
 
 ## Out of Scope
 - External database servers (PostgreSQL, Redis) or Docker Compose requirements
-- Binding to `0.0.0.0` or exposing public tunnels
+- Exposing the control plane to the public internet or tunnels, or serving clients outside the loopback/`10.0.0.0/8` allowlist
 - Native C++ addon dependencies requiring Xcode compilation

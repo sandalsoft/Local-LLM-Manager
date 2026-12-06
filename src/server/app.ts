@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import {
   ArenaVoteChoiceSchema,
@@ -8,6 +10,12 @@ import {
   ModelCategorySchema,
   type LocalModelSystem,
 } from "../../contracts/index.js";
+import {
+  isAllowedHostHeader,
+  isRemoteAddressAllowed,
+  parseAllowedCidrs,
+  parseAllowedHosts,
+} from "./security/client-allowlist.js";
 
 function mapErrorStatus(code: ContractDomainError["code"]): 400 | 403 | 404 | 409 | 429 | 502 {
   switch (code) {
@@ -44,11 +52,58 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".ico": "image/x-icon",
 };
 
+export type HttpAppOptions = {
+  allowedCidrs?: readonly string[];
+  allowedHosts?: readonly string[];
+  getRemoteAddress?: (c: Context) => string | undefined;
+};
+
+function remoteAddressFromConnInfo(c: Context): string | undefined {
+  try {
+    return getConnInfo(c).remote.address;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createHttpApp(
   system: LocalModelSystem,
   staticClientDir = path.resolve("dist/client"),
+  options: HttpAppOptions = {},
 ): Hono {
   const app = new Hono();
+  const allowedCidrs = options.allowedCidrs ?? parseAllowedCidrs(process.env["ALLOWED_CIDRS"]);
+  const allowedHosts = options.allowedHosts ?? parseAllowedHosts(process.env["ALLOWED_HOSTS"]);
+  const getRemoteAddress = options.getRemoteAddress ?? remoteAddressFromConnInfo;
+
+  // CONST-PRIV-001: serve only loopback and allowlisted RFC1918 10.0.0.0/8 clients.
+  // Use the real socket address, never X-Forwarded-For.
+  app.use("*", async (c, next) => {
+    const remote = getRemoteAddress(c);
+    if (!isRemoteAddressAllowed(remote, allowedCidrs)) {
+      return c.json(
+        {
+          error: {
+            code: "FORBIDDEN_CLIENT",
+            message: "Client address is not allowed",
+          },
+        },
+        403,
+      );
+    }
+    if (!isAllowedHostHeader(c.req.header("host"), allowedCidrs, allowedHosts)) {
+      return c.json(
+        {
+          error: {
+            code: "FORBIDDEN_HOST",
+            message: "Host header is not allowed",
+          },
+        },
+        403,
+      );
+    }
+    await next();
+  });
 
   app.onError((err, c) => {
     if (err instanceof ContractDomainError) {
@@ -394,7 +449,7 @@ export function createHttpApp(
   app.get("*", async (c) => {
     if (!fs.existsSync(staticClientDir)) {
       return c.text(
-        "Local LLM Control Plane API running on 127.0.0.1:8420. Run `npm run build` or `npm run dev:ui` for UI.",
+        "Local LLM Control Plane API is running. Run `npm run build` or `npm run dev:ui` for UI.",
         200,
       );
     }

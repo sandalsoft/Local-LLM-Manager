@@ -11,7 +11,7 @@ north_star: >
   such as ComfyUI and OpenWebUI.
 
 user_journey:
-  - "Open dashboard on 127.0.0.1 to inspect all downloaded, running, paused, and deprecated models within 500ms p95."
+  - "Open dashboard on loopback or a 10.0.0.0/8 address to inspect all downloaded, running, paused, and deprecated models within 500ms p95."
   - "Filter models by auto-detected category (general_purpose, coding, vision, image_generation, video_generation, audio, embedding, reasoning) and attach persistent markdown notes."
   - "Paste a Hugging Face URL or X post URL containing a model reference; review the hardware-fitted variant/quantization recommendation within 3000ms p95 and trigger download in <= 2 clicks."
   - "Review older models automatically flagged as deprecated when a newly ingested model supersedes them, and optionally confirm weight unloading and disk removal."
@@ -20,12 +20,12 @@ user_journey:
 
 target_actors_and_collaboration_model:
   primary_actor: "solo_local_operator"
-  collaboration_model: "single_user_localhost_only"
-  authentication: "none_required_on_loopback"
+  collaboration_model: "single_user_localhost_or_10net"
+  authentication: "none_required_on_allowlisted_clients"
 
 target_surface_and_form_factor:
   primary_surface: "desktop_first_responsive_web_ui"
-  network_binding: "127.0.0.1"
+  network_binding: "0.0.0.0_with_loopback_and_10.0.0.0/8_allowlist"
   managed_backends:
     - "ollama_http_daemon"
     - "llama_cpp_server_and_gguf_dirs"

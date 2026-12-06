@@ -3,9 +3,12 @@ import * as path from "node:path";
 import { serve } from "@hono/node-server";
 import { createLocalModelSystem } from "../system.js";
 import { createHttpApp } from "./app.js";
+import { parseAllowedCidrs } from "./security/client-allowlist.js";
 
 async function main(): Promise<void> {
   const port = Number.parseInt(process.env["PORT"] ?? "8420", 10);
+  const hostname = process.env["HOST"] ?? "0.0.0.0";
+  const allowedCidrs = parseAllowedCidrs(process.env["ALLOWED_CIDRS"]);
   const homeDir = os.homedir();
 
   const defaultScanDirs = [
@@ -34,16 +37,18 @@ async function main(): Promise<void> {
 
   const app = createHttpApp(system);
 
-  // CONST-PRIV-001: Bind strictly to 127.0.0.1 loopback
+  // CONST-PRIV-001: Bind on HOST (default 0.0.0.0) so LAN 10.0.0.0/8 clients can
+  // reach the control plane; request middleware still rejects any client outside
+  // the allowlist (default 127.0.0.0/8, ::1, 10.0.0.0/8) using the socket address.
   serve(
     {
       fetch: app.fetch,
-      hostname: "127.0.0.1",
+      hostname,
       port,
     },
     (info) => {
       console.log(
-        `Local LLM Control Plane listening strictly on http://${info.address}:${info.port}`,
+        `Local LLM Control Plane listening on http://${info.address}:${info.port} (clients allowed: ${allowedCidrs.join(", ")})`,
       );
     },
   );
