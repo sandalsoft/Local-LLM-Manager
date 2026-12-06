@@ -29,7 +29,7 @@ flowchart TD
 
     OLLAMA["Ollama Daemon (127.0.0.1:11434)"]
     LLAMA["Managed llama-server Child Processes (SIGSTOP/SIGCONT/SIGTERM)"]
-    FS["Scanned Model Directories (~/.ollama/models, ~/Development/code/LocalModels, custom)"]
+    FS["Scanned Model Directories (~/.ollama/models, ./data/models, SCAN_DIRS, custom)"]
     HF["Hugging Face Hub API (?blobs=true&securityStatus=true) + X Syndication"]
     EXT["Sibling Local UIs (ComfyUI :8188, OpenWebUI :3000/:8080)"]
 
@@ -45,7 +45,7 @@ flowchart TD
 
 ### Default Discovery Paths
 - `~/.ollama/models` (reconciled with live `http://127.0.0.1:11434/api/tags` and `/api/ps`)
-- `/Users/eric/Development/code/LocalModels` (excluding `_LocalWebUI/node_modules`, `.git`, `data`, `logs`)
+- `./data/models` and any paths configured via `SCAN_DIRS` (excluding `node_modules`, `.git`, `data`, `logs`)
 - Operator-configurable additional scan directories stored in SQLite `settings`
 
 ## 3. UI & API State Boundaries

@@ -8,27 +8,30 @@ A local-first web control plane for discovering, inspecting, downloading, compar
 
 ## Features
 
-- **Unified Model Inventory & Lifecycle** — Scans `~/.ollama/models` (reconciled against the live Ollama daemon), `./data/models`, and configured local model directories. Load, pause, resume, or unload models while tracking Apple Silicon unified memory allocation.
+- **Unified Model Inventory & Lifecycle** — Scans `~/.ollama/models` (reconciled against the live Ollama daemon), `./data/models`, and extra paths configured via `SCAN_DIRS`. Load, pause, resume, or unload models while tracking Apple Silicon unified memory allocation.
 - **Static Malware & Header Verification** — Inspects GGUF, Safetensors, and Pickle v0–v5 opcode streams statically in memory before model execution, surfacing verification badges (`hf-verified`, `gguf-verified`, etc.) and requiring explicit operator confirmation for flagged weights.
 - **Auto-Categorization & Persistent Notes** — Classifies models across General, Coding, Reasoning, Vision, Image, Video, Audio, and Embedding categories with manual overrides and Markdown notes.
 - **Smart Ingest (Hugging Face & X)** — Paste a Hugging Face repo URL or X post URL to resolve hardware-fitted quantization candidates and manage resumable HTTP `Range` downloads with pre-flight disk checks.
 - **Smart Deprecation** — Flags older model weights superseded by newly ingested versions, with safe opt-in confirmation before unloading or deleting files from disk.
 - **Simultaneous LLM Arena** — Stream side-by-side single-model chats or 2–4 model Arena comparisons over SSE within memory safety bounds, record votes, and export sessions as Markdown or JSON.
 - **Local Ecosystem Hub** — Live background health probes and quick-launch links for external local tools such as ComfyUI and OpenWebUI.
-- **LAN-Safe Access Control** — Binds to `:8420` by default while enforcing a strict socket-address and `Host` header allowlist (loopback and `10.0.0.0/8` by default).
+- **Loopback-First Access Control** — Binds to `127.0.0.1:8420` by default, with optional LAN CIDR + `Host` header allowlisting via `.env` for trusted private networks.
 
 ## Getting Started
 
 ### Prerequisites
 
-- **Node.js** 22.5+ (uses built-in `node:sqlite`)
+- **Node.js** 22.5+ (uses built-in `node:sqlite` and `process.loadEnvFile`)
 - Optional local runtimes: **Ollama** (`127.0.0.1:11434`) and/or **`llama-server`** (`llama.cpp`)
 
 ### Installation
 
 ```bash
 npm install
+cp .env.example .env
 ```
+
+Edit `.env` if you want to add local model directories (`SCAN_DIRS=~/Models`) or opt into trusted home-LAN access.
 
 ### Development
 
@@ -54,10 +57,20 @@ Then open `http://localhost:8420`.
 
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
+| `HOST` | `127.0.0.1` | Listen address (`127.0.0.1` loopback by default; `0.0.0.0` for LAN) |
 | `PORT` | `8420` | HTTP port for the Hono API + static UI server |
-| `HOST` | `0.0.0.0` | Listen address |
-| `ALLOWED_CIDRS` | `127.0.0.0/8,::1,10.0.0.0/8` | Comma-separated client IP/CIDR allowlist |
-| `ALLOWED_HOSTS` | *(derived from allowlist)* | Additional allowed `Host` header hostnames |
+| `ALLOWED_CIDRS` | `127.0.0.0/8,::1` (or `...,10.0.0.0/8` on non-loopback `HOST`) | Comma-separated client IP/CIDR allowlist checked against socket `remoteAddress` |
+| `ALLOWED_HOSTS` | `localhost` (+ allowlisted CIDR IPs) | Additional allowed `Host` header hostnames (e.g. `my-mac.local`) |
+| `SCAN_DIRS` | *(empty — scans `./data/models` + `~/.ollama/models`)* | Comma-separated extra directories to scan for model files (supports `~/`) |
+| `HF_TOKEN` | *(unset)* | Optional Hugging Face token for gated repositories |
+| `GEMINI_API_KEY` | *(unset)* | Optional cloud fallback key for metadata-only link/category classification |
+
+## Security Note
+
+This control plane has **no user authentication** and exposes administrative local actions (loading/unloading models, deleting confirmed deprecated weights, and launching configured local apps).
+
+- Keep the default `HOST=127.0.0.1` on laptops or untrusted/shared networks (office Wi-Fi, cafes, VPNs).
+- Only set `HOST=0.0.0.0` and widen `ALLOWED_CIDRS` on a trusted private home LAN, and never expose `:8420` or `:5173` to the public internet or reverse tunnels.
 
 ## Verification
 
@@ -66,3 +79,7 @@ npm run typecheck
 npm run typecheck:contracts
 npm test
 ```
+
+## License
+
+Released under the [MIT License](LICENSE).

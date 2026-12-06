@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { serve } from "@hono/node-server";
@@ -5,16 +6,35 @@ import { createLocalModelSystem } from "../system.js";
 import { createHttpApp } from "./app.js";
 import { parseAllowedCidrs } from "./security/client-allowlist.js";
 
+if (fs.existsSync(".env")) {
+  process.loadEnvFile(".env");
+}
+
+function expandHomePath(rawPath: string, homeDir: string): string {
+  if (rawPath === "~") return homeDir;
+  if (rawPath.startsWith("~/")) return path.join(homeDir, rawPath.slice(2));
+  return path.resolve(rawPath);
+}
+
 async function main(): Promise<void> {
   const port = Number.parseInt(process.env["PORT"] ?? "8420", 10);
-  const hostname = process.env["HOST"] ?? "0.0.0.0";
-  const allowedCidrs = parseAllowedCidrs(process.env["ALLOWED_CIDRS"]);
+  const hostname = process.env["HOST"] ?? "127.0.0.1";
+  const isLoopbackHost =
+    hostname === "127.0.0.1" || hostname === "::1" || hostname === "localhost";
+  const allowedCidrs = parseAllowedCidrs(
+    process.env["ALLOWED_CIDRS"] ?? (isLoopbackHost ? "127.0.0.0/8,::1" : undefined),
+  );
   const homeDir = os.homedir();
 
-  const defaultScanDirs = [
-    path.resolve("data/models"),
-    path.join(homeDir, "Development/code/LocalModels"),
-  ];
+  const extraScanDirs = (process.env["SCAN_DIRS"] ?? "")
+    .split(",")
+    .map((dir) => dir.trim())
+    .filter((dir) => dir.length > 0)
+    .map((dir) => expandHomePath(dir, homeDir));
+
+  const defaultScanDirs = Array.from(
+    new Set([path.resolve("data/models"), ...extraScanDirs]),
+  );
 
   const system = await createLocalModelSystem({
     sqlitePath: path.resolve("data/llm-manager.sqlite"),
@@ -35,11 +55,11 @@ async function main(): Promise<void> {
   }, 10000);
   probeTimer.unref();
 
-  const app = createHttpApp(system);
+  const app = createHttpApp(system, undefined, { allowedCidrs });
 
-  // CONST-PRIV-001: Bind on HOST (default 0.0.0.0) so LAN 10.0.0.0/8 clients can
-  // reach the control plane; request middleware still rejects any client outside
-  // the allowlist (default 127.0.0.0/8, ::1, 10.0.0.0/8) using the socket address.
+  // CONST-PRIV-001: Default to loopback (127.0.0.1); operators on a trusted home LAN
+  // can set HOST=0.0.0.0 and ALLOWED_CIDRS in .env. Request middleware enforces the
+  // allowlist using the real socket address.
   serve(
     {
       fetch: app.fetch,
