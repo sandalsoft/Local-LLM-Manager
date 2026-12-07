@@ -17,6 +17,7 @@ import {
   type ArenaTurn,
   type ModelRecord,
 } from "../api.js";
+import { AlignmentBadge } from "./AlignmentBadge.js";
 
 interface ArenaViewProps {
   readonly models: readonly ModelRecord[];
@@ -46,7 +47,8 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   const chatCapableModels = models.filter(
     (m) =>
       (m.backend === "ollama" || m.backend === "llama_cpp") &&
-      m.securityScanStatus !== "unsafe",
+      m.securityScanStatus !== "unsafe" &&
+      m.runtimeState !== "downloading",
   );
 
   const activeSession =
@@ -167,7 +169,10 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                       : "border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700"
                   }`}
                 >
-                  <span className="truncate pr-2">{m.name}</span>
+                  <div className="flex min-w-0 items-center gap-1.5 pr-2">
+                    <span className="truncate">{m.name}</span>
+                    <AlignmentBadge profile={m.alignmentProfile} compact />
+                  </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="font-mono text-[10px] text-slate-400">
                       {formatBytes(m.estimatedRamBytes)}
@@ -314,6 +319,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                   const isWinner =
                     turn.vote?.kind === "model" &&
                     turn.vote.winnerModelId === pane.modelId;
+                  const paneModel = models.find((x) => x.id === pane.modelId);
                   return (
                     <div
                       key={pane.modelId}
@@ -326,10 +332,19 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                       }`}
                     >
                       <div>
-                        <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
-                          <span className="font-semibold text-white">
-                            {pane.modelName}
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800/80 pb-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-white">
+                              {pane.modelName}
+                            </span>
+                            {paneModel && (
+                              <AlignmentBadge
+                                profile={paneModel.alignmentProfile}
+                                locked={paneModel.alignmentLocked}
+                                compact
+                              />
+                            )}
+                          </div>
                           <span className="font-mono text-[11px] text-slate-400">
                             {pane.timeToFirstTokenMs !== null
                               ? `TTFT ${pane.timeToFirstTokenMs}ms`
@@ -414,9 +429,18 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                     className="rounded-xl border border-indigo-500/40 bg-slate-950 p-3.5 text-xs"
                   >
                     <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                      <span className="font-semibold text-indigo-300">
-                        {m?.name ?? modelId}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-indigo-300">
+                          {m?.name ?? modelId}
+                        </span>
+                        {m && (
+                          <AlignmentBadge
+                            profile={m.alignmentProfile}
+                            locked={m.alignmentLocked}
+                            compact
+                          />
+                        )}
+                      </div>
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
                     </div>
                     <div className="mt-2 whitespace-pre-wrap text-slate-200">

@@ -1,5 +1,7 @@
 import {
+  AlignmentProfileSchema,
   ContractDomainError,
+  type AlignmentProfile,
   type CategorizationEngineContract,
   type CategorizationResult,
   type DeprecationEngineContract,
@@ -14,6 +16,7 @@ import {
   areWithinParameterTier,
   classifyModelHeuristic,
   compareSemanticVersions,
+  detectAlignmentProfile,
 } from "../utils/model-metadata.js";
 import type { InventoryService } from "./inventory-service.js";
 
@@ -205,6 +208,45 @@ export class IntelligenceService
     return this.inventoryService.getModelById(modelId);
   }
 
+  public async setManualAlignment(
+    modelId: string,
+    alignmentProfile: AlignmentProfile | null,
+  ): Promise<ModelRecord> {
+    const model = await this.inventoryService.getModelById(modelId);
+
+    if (alignmentProfile === null) {
+      const autoDetected = detectAlignmentProfile({
+        name: model.name,
+        filePath: model.filePath,
+        tags: model.note?.tags,
+      });
+      this.store.upsertModel({
+        ...model,
+        alignmentProfile: autoDetected,
+        alignmentLocked: false,
+        updatedAt: new Date().toISOString(),
+      });
+      return this.inventoryService.getModelById(modelId);
+    }
+
+    const parsed = AlignmentProfileSchema.safeParse(alignmentProfile);
+    if (!parsed.success) {
+      throw new ContractDomainError({
+        code: "VALIDATION_ERROR",
+        requirementId: "REQ-INT-008",
+        message: `Invalid AlignmentProfile "${String(alignmentProfile)}"`,
+      });
+    }
+
+    this.store.upsertModel({
+      ...model,
+      alignmentProfile: parsed.data,
+      alignmentLocked: true,
+      updatedAt: new Date().toISOString(),
+    });
+    return this.inventoryService.getModelById(modelId);
+  }
+
   public async evaluateDeprecations(
     triggerModelId?: string,
   ): Promise<readonly ModelRecord[]> {
@@ -216,14 +258,16 @@ export class IntelligenceService
     let deprecatedCount = 0;
     let crossFamilyCount = 0;
 
-    // Eligible superseding candidates must be non-unsafe and fit within allocatable MemoryBudget
+    // Eligible superseding candidates must be completely downloaded, non-unsafe, and fit within allocatable MemoryBudget
     const candidates = allModels.filter(
       (m) =>
+        m.runtimeState !== "downloading" &&
         m.securityScanStatus !== "unsafe" &&
         m.estimatedRamBytes <= budget.allocatableCeilingBytes,
     );
 
     for (const target of allModels) {
+      if (target.runtimeState === "downloading") continue;
       let winningReplacement: {
         model: ModelRecord;
         crossFamily: boolean;

@@ -8,6 +8,7 @@ export const RuntimeBackendSchema = z.enum([
 export type RuntimeBackend = z.infer<typeof RuntimeBackendSchema>;
 
 export const RuntimeStateSchema = z.enum([
+  "downloading",
   "downloaded",
   "loading",
   "running",
@@ -28,6 +29,13 @@ export const ModelCategorySchema = z.enum([
   "embedding",
 ]);
 export type ModelCategory = z.infer<typeof ModelCategorySchema>;
+
+export const AlignmentProfileSchema = z.enum([
+  "aligned",
+  "ablated",
+  "uncensored",
+]);
+export type AlignmentProfile = z.infer<typeof AlignmentProfileSchema>;
 
 export const DeprecationStateSchema = z.enum(["active", "deprecated"]);
 export type DeprecationState = z.infer<typeof DeprecationStateSchema>;
@@ -105,6 +113,8 @@ export const ModelRecordSchema = z
     category: ModelCategorySchema,
     categoryConfidence: z.number().min(0).max(1),
     categoryLocked: z.boolean(),
+    alignmentProfile: AlignmentProfileSchema,
+    alignmentLocked: z.boolean(),
     deprecationState: DeprecationStateSchema,
     supersededByModelId: z.string().nullable(),
     deprecationReview: DeprecationReviewSchema.nullable(),
@@ -148,13 +158,45 @@ export const QuantizationCandidateSchema = z
     fitsAllocatableCeiling: z.boolean(),
     recommended: z.boolean(),
     communityConversion: z.boolean(),
+    alignmentProfile: AlignmentProfileSchema,
     securityScanStatus: SecurityScanStatusSchema,
     securityScanTag: SecurityScanTagSchema,
     sha256: z.string().nullable(),
+    blacklisted: z.boolean(),
+    blacklistEntryIds: z.array(z.string()).readonly(),
     rationale: z.string(),
   })
   .readonly();
 export type QuantizationCandidate = z.infer<typeof QuantizationCandidateSchema>;
+
+export const BLACKLIST_REMOVAL_ACK_PHRASE =
+  "i understand i'm downloading a model that I shouldn't";
+
+export function isValidBlacklistRemovalAck(input: string): boolean {
+  const normalized = input
+    .trim()
+    .replace(/[\u2018\u2019\u201B`]/g, "'")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+  return normalized === BLACKLIST_REMOVAL_ACK_PHRASE.toLowerCase();
+}
+
+export const BlacklistTargetKindSchema = z.enum(["user", "repo", "model"]);
+export type BlacklistTargetKind = z.infer<typeof BlacklistTargetKindSchema>;
+
+export const BlacklistEntrySchema = z
+  .object({
+    id: z.string().min(1),
+    kind: BlacklistTargetKindSchema,
+    target: z.string().min(1),
+    sourceInput: z.string().min(1),
+    repoId: z.string().nullable(),
+    userId: z.string().nullable(),
+    autoCascadedFromModel: z.string().nullable(),
+    createdAt: z.string().datetime(),
+  })
+  .readonly();
+export type BlacklistEntry = z.infer<typeof BlacklistEntrySchema>;
 
 export const IngestionJobStatusSchema = z.enum([
   "resolving",

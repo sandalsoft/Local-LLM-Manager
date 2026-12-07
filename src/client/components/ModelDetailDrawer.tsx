@@ -1,18 +1,26 @@
 import React, { useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { AlertTriangle, CheckCircle2, ShieldAlert, Trash2, X } from "lucide-react";
-import { api, formatBytes, type ModelRecord } from "../api.js";
+import { AlertTriangle, Ban, CheckCircle2, ShieldAlert, Trash2, X } from "lucide-react";
+import {
+  api,
+  formatBytes,
+  type AlignmentProfile,
+  type ModelRecord,
+} from "../api.js";
+import { AlignmentBadge } from "./AlignmentBadge.js";
 
 interface ModelDetailDrawerProps {
   readonly model: ModelRecord | null;
   readonly onClose: () => void;
   readonly onUpdated: () => void;
+  readonly onBlacklistChanged?: () => void;
 }
 
 export const ModelDetailDrawer: React.FC<ModelDetailDrawerProps> = ({
   model,
   onClose,
   onUpdated,
+  onBlacklistChanged,
 }) => {
   const [markdown, setMarkdown] = useState(model?.note?.markdown ?? "");
   const [tagsInput, setTagsInput] = useState(model?.note?.tags.join(", ") ?? "");
@@ -70,6 +78,40 @@ export const ModelDetailDrawer: React.FC<ModelDetailDrawerProps> = ({
     }
   };
 
+  const handleAlignmentChange = async (next: AlignmentProfile | null) => {
+    setErrorMsg(null);
+    try {
+      await api.setAlignment(model.id, next);
+      setStatusMsg(
+        next === null
+          ? "Alignment status reset to automatic keyword/tag detection."
+          : `Alignment status manually locked to "${next}".`,
+      );
+      onUpdated();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleBlacklistModel = async () => {
+    setErrorMsg(null);
+    const fileBase = model.filePath
+      ? model.filePath.split(/[/\\]/).pop() ?? model.name
+      : model.name;
+    try {
+      const res = await api.addBlacklistEntry({
+        input: fileBase,
+        kind: "model",
+      });
+      setStatusMsg(
+        `Added to blacklist: ${res.entries.map((e) => `${e.kind} "${e.target}"`).join(", ")}.`,
+      );
+      onBlacklistChanged?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
       <div className="flex h-full w-full max-w-xl flex-col border-l border-slate-800 bg-slate-950 p-6 shadow-2xl">
@@ -111,9 +153,19 @@ export const ModelDetailDrawer: React.FC<ModelDetailDrawerProps> = ({
                 Malware & Header Inspection
               </h3>
               <span className="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 font-mono text-xs text-slate-200">
-                {model.securityScanTag}
+                {model.runtimeState === "downloading"
+                  ? "scan-pending (downloading)"
+                  : model.securityScanTag}
               </span>
             </div>
+            {model.runtimeState === "downloading" && (
+              <p className="mt-2 rounded-lg border border-sky-500/30 bg-sky-950/30 px-2.5 py-1.5 text-xs text-sky-300">
+                Partial or in-progress download detected on disk (
+                {formatBytes(model.fileSizeBytes)} written so far). Header and
+                malware verification will run automatically once the file
+                completes.
+              </p>
+            )}
             {model.sha256 && (
               <p className="mt-2 break-all font-mono text-[11px] text-slate-400">
                 SHA-256: {model.sha256}
@@ -159,6 +211,72 @@ export const ModelDetailDrawer: React.FC<ModelDetailDrawerProps> = ({
                 </div>
               </div>
             )}
+          </section>
+
+          {/* Alignment / Guardrail Profile Override */}
+          <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Alignment / Guardrail Profile
+              </h3>
+              <AlignmentBadge
+                profile={model.alignmentProfile}
+                locked={model.alignmentLocked}
+                showAligned
+              />
+            </div>
+            <p className="mt-1.5 text-xs text-slate-400">
+              Auto-detected from filename, repo, and note tags (`#ablated`,
+              `#uncensored`), or override manually:
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {(
+                [
+                  [null, "Auto-Detect"],
+                  ["aligned", "Standard"],
+                  ["ablated", "Ablated"],
+                  ["uncensored", "Uncensored"],
+                ] as const
+              ).map(([val, label]) => {
+                const isSelected =
+                  val === null
+                    ? !model.alignmentLocked
+                    : model.alignmentLocked && model.alignmentProfile === val;
+                const handleBlacklistModel = async () => {
+    setErrorMsg(null);
+    const fileBase = model.filePath
+      ? model.filePath.split(/[/\\]/).pop() ?? model.name
+      : model.name;
+    try {
+      const res = await api.addBlacklistEntry({
+        input: fileBase,
+        kind: "model",
+      });
+      setStatusMsg(
+        `Added to blacklist: ${res.entries.map((e) => `${e.kind} "${e.target}"`).join(", ")}.`,
+      );
+      onBlacklistChanged?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => void handleAlignmentChange(val)}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                      isSelected
+                        ? "border-indigo-500 bg-indigo-500/20 text-indigo-200"
+                        : "border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </section>
 
           {/* Persistent Markdown Notes */}
@@ -216,40 +334,50 @@ export const ModelDetailDrawer: React.FC<ModelDetailDrawerProps> = ({
             </button>
           </section>
 
-          {/* Confirmed Disk Weight Deletion */}
+          {/* Confirmed Disk Weight Deletion & Download Blacklisting */}
           <section className="rounded-xl border border-rose-900/40 bg-rose-950/15 p-4">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-rose-300">
-              Danger Zone — Weight Removal
+              Danger Zone — Weight Removal & Blacklist
             </h3>
             <p className="mt-1 text-xs text-slate-400">
-              Unloads the model if active and permanently deletes weights on disk.
+              Unload and delete weights on disk, or blacklist this model (along
+              with its repository and HF user) to prevent future downloads.
             </p>
-            {!confirmDeleteStep ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {!confirmDeleteStep ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteStep(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Unload & Delete Weights...
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmedDelete()}
+                    className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+                  >
+                    Confirm Permanent Delete ({formatBytes(model.fileSizeBytes)})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteStep(false)}
+                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
               <button
                 type="button"
-                onClick={() => setConfirmDeleteStep(true)}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                onClick={() => void handleBlacklistModel()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-slate-950 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/15"
               >
-                <Trash2 className="h-3.5 w-3.5" /> Unload & Delete Weights...
+                <Ban className="h-3.5 w-3.5" /> Blacklist Model (+ Repo & User)
               </button>
-            ) : (
-              <div className="mt-3 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleConfirmedDelete()}
-                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
-                >
-                  Confirm Permanent Delete ({formatBytes(model.fileSizeBytes)})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteStep(false)}
-                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
+            </div>
           </section>
         </div>
       </div>

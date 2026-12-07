@@ -5,9 +5,13 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import {
+  AlignmentProfileSchema,
   ArenaVoteChoiceSchema,
+  BLACKLIST_REMOVAL_ACK_PHRASE,
+  BlacklistTargetKindSchema,
   ContractDomainError,
   ModelCategorySchema,
+  type BlacklistTargetKind,
   type LocalModelSystem,
 } from "../../contracts/index.js";
 import {
@@ -24,9 +28,12 @@ function mapErrorStatus(code: ContractDomainError["code"]): 400 | 403 | 404 | 40
     case "ARENA_SESSION_NOT_FOUND":
     case "ARENA_TURN_NOT_FOUND":
     case "EXTERNAL_APP_NOT_FOUND":
+    case "BLACKLIST_ENTRY_NOT_FOUND":
       return 404;
     case "UNSAFE_MODEL_BLOCKED":
     case "UNCONFIRMED_WEIGHT_DELETION":
+    case "BLACKLISTED_ENTITY_BLOCKED":
+    case "BLACKLIST_ACK_REQUIRED":
       return 403;
     case "MEMORY_BUDGET_EXCEEDED":
     case "INSUFFICIENT_DISK_SPACE":
@@ -197,6 +204,25 @@ export function createHttpApp(
     return c.json(updated);
   });
 
+  app.put("/api/models/:id/alignment", async (c) => {
+    const body = (await c.req.json()) as { alignmentProfile: unknown };
+    const parsed = AlignmentProfileSchema.nullable().safeParse(
+      body.alignmentProfile,
+    );
+    if (!parsed.success) {
+      throw new ContractDomainError({
+        code: "VALIDATION_ERROR",
+        requirementId: "REQ-INT-008",
+        message: `Invalid alignmentProfile "${String(body.alignmentProfile)}"`,
+      });
+    }
+    const updated = await system.categorization.setManualAlignment(
+      c.req.param("id"),
+      parsed.data,
+    );
+    return c.json(updated);
+  });
+
   app.delete("/api/models/:id/weights", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as {
       confirmDeleteWeights?: boolean;
@@ -227,6 +253,64 @@ export function createHttpApp(
       confirmedModelId: body.confirmedModelId ?? "",
     });
     return c.json({ deleted: true });
+  });
+
+  // Download Blacklist Routes
+  app.get("/api/blacklist", async (c) => {
+    const entries = await system.blacklist.listEntries();
+    return c.json({
+      entries,
+      requiredAckPhrase: BLACKLIST_REMOVAL_ACK_PHRASE,
+    });
+  });
+
+  app.post("/api/blacklist", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      input?: string;
+      kind?: string;
+      repoId?: string | null;
+    };
+    let parsedKind: "auto" | BlacklistTargetKind = "auto";
+    if (body.kind && body.kind !== "auto") {
+      const checked = BlacklistTargetKindSchema.safeParse(body.kind);
+      if (!checked.success) {
+        throw new ContractDomainError({
+          code: "VALIDATION_ERROR",
+          requirementId: "REQ-ING-008",
+          message: `Invalid blacklist kind "${body.kind}"`,
+        });
+      }
+      parsedKind = checked.data;
+    }
+    const result = await system.blacklist.addEntry({
+      input: body.input ?? "",
+      kind: parsedKind,
+      repoId: body.repoId ?? null,
+    });
+    return c.json(result);
+  });
+
+  app.post("/api/blacklist/remove", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      ids?: string[];
+      acknowledgment?: string;
+    };
+    const result = await system.blacklist.removeEntries({
+      ids: Array.isArray(body.ids) ? body.ids : [],
+      acknowledgment: body.acknowledgment ?? "",
+    });
+    return c.json(result);
+  });
+
+  app.delete("/api/blacklist/:id", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      acknowledgment?: string;
+    };
+    const result = await system.blacklist.removeEntries({
+      ids: [c.req.param("id")],
+      acknowledgment: body.acknowledgment ?? "",
+    });
+    return c.json(result);
   });
 
   // Smart Link Ingestion Routes

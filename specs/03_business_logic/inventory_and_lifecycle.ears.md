@@ -61,6 +61,13 @@ Defines deterministic requirements for discovering `ModelRecord` artifacts acros
   - `WHEN` an inventory rescan executes or an unconfirmed delete call is attempted
   - `THEN` the `ModelNote` remains intact after rescan AND physical weight deletion is rejected unless `confirm_delete_weights = true` matches the target `ModelRecord` ID
 
+### `REQ-INV-009` — Recursive Directory Events Watcher & Partial Download Detection (`RuntimeState = downloading`)
+- **EARS:** `WHEN directory watching is enabled, THE InventoryService SHALL watch configured scanDirectories via recursive filesystem events to automatically reconcile created, growing, renamed, and deleted model artifacts without manual rescans; WHILE an artifact carries a partial download suffix (.part, .partial, .incomplete, .crdownload, .download, .tmp, or .aria2 sidecar) OR is actively growing on disk, THE InventoryService SHALL catalog it under its canonical target model identity with RuntimeState = downloading and SecurityScanStatus = pending, deferring MalwareScanner inspection and DeprecationEngine evaluation UNTIL the file settles at its final filename and transitions to RuntimeState = downloaded.`
+- **Acceptance Skeleton:**
+  - `GIVEN` a running system with `watchDirectories = true` watching `~/models`
+  - `WHEN` an external process writes `Model-7B-Q4_K_M.gguf.part` (or streams bytes directly into `Model-7B-Q4_K_M.gguf`) and subsequently completes the file
+  - `THEN` `InventoryService` automatically surfaces `Model-7B-Q4_K_M.gguf` with `RuntimeState = downloading`, blocks load requests while incomplete, and automatically scans and transitions the same `ModelRecord` ID to `RuntimeState = downloaded` once writing finishes
+
 ## Out of Scope
 - Antivirus kernel extensions or paid cloud sandboxing services
 - Automatic background deletion of weight files without explicit operator confirmation

@@ -47,6 +47,20 @@ Defines deterministic classification of every `ModelRecord` into a canonical `Mo
   - `WHEN` the operator clicks `"Keep Both (Dismiss)"` and runs another inventory rescan
   - `THEN` `DeepSeek-Coder-33B` remains `DeprecationState = active` and is not re-flagged for `Qwen3-Coder-32B`
 
+### `REQ-INT-007` — Automatic `AlignmentProfile` Detection (`aligned` | `ablated` | `uncensored`)
+- **EARS:** `WHEN a ModelRecord is discovered, refreshed, or has its ModelNote tags updated while alignmentLocked is false, THE CategorizationEngine SHALL deterministically assign AlignmentProfile to ablated WHEN ablation markers (abliterated, abliteration, ablated, lorablated, orthogonalized, ortho, heretic, dealigned, de-aligned) appear in the model name, filePath, or ModelNote tags, to uncensored WHEN uncensored markers (uncensored, unfiltered, unrestricted, unaligned, dolphin, josiefied, liberated, derestricted) appear, and to aligned otherwise.`
+- **Acceptance Skeleton:**
+  - `GIVEN` discovered models `Qwen3-32B-abliterated-Q6_K.gguf`, `dolphin-2.9-llama3-8b-Q4_K_M.gguf`, and `Llama-3.1-8B-Instruct-Q4_K_M.gguf`
+  - `WHEN` inventory discovery completes
+  - `THEN` their `AlignmentProfile` values are `ablated`, `uncensored`, and `aligned` respectively, and adding tag `ablated` to `Llama-3.1-8B-Instruct-Q4_K_M.gguf`'s `ModelNote` updates its `AlignmentProfile` to `ablated`
+
+### `REQ-INT-008` — Manual `AlignmentProfile` Override & Auto-Detect Reset
+- **EARS:** `WHEN the operator manually sets an AlignmentProfile on a ModelRecord, THE CategorizationEngine SHALL set alignmentLocked to true and preserve that AlignmentProfile across rescans, note edits, and restarts; WHEN the operator resets AlignmentProfile to null (auto-detect), THE CategorizationEngine SHALL set alignmentLocked to false and recompute AlignmentProfile automatically.`
+- **Acceptance Skeleton:**
+  - `GIVEN` a custom-named `local-tune-v1.gguf` (`aligned` by default)
+  - `WHEN` the operator sets manual `AlignmentProfile` to `uncensored` and runs an inventory rescan
+  - `THEN` `alignmentProfile` remains `uncensored` and `alignmentLocked` remains `true`; `WHEN` reset to `null`, `alignmentLocked` becomes `false` and `alignmentProfile` reverts to `aligned`
+
 ## Out of Scope
 - Unconfirmed automatic deletion or moving of deprecated weight files
 - Executing multi-hour local benchmark suites automatically on every model discovery

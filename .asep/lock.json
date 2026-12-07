@@ -1,25 +1,45 @@
 {
   "version": "1.1.0",
   "contracts": {
-    "contracts/errors.ts": "9e99849cb66e4ea656cf7b74b631dba4f786058a8758055318b9dc2f46a6b4e5",
-    "contracts/glossary.ts": "a0962c113bc6177801b43b6f027b4e91da0b13c5aa6fef207fd730c8b184b307",
+    "contracts/errors.ts": "6856f31f68cb6723e9d041477450fae9ebc2fd2c4dead500e72a51be26c8e791",
+    "contracts/glossary.ts": "e0b8f24ce1ee371b707109a23b346ce18de5684a1aba66539ce226ec1eef23b5",
     "contracts/index.ts": "05a0cd13003599d0f6e02987c9b084fd05afae84e6a383b0fe30d11860854faa",
-    "contracts/services.ts": "5a9697bc8d32dcd801984908731c8e476d071ad8922b42a1ce0603ddac17817a",
+    "contracts/services.ts": "2e410661cd9bbab3941c9d5d042217eb54de152f197aa8d5f11ca2bd7101e888",
     "contracts/telemetry.ts": "c3d462a33c216cbd62155f727fc0cc51c3c7fedccf917db50c7fea56d281e23f"
   },
   "verification": {
     "tests/helpers/fixtures.ts": "656e79a00a694970ccf910925af75137c12c547b8b4f414d4269940ccc01d5cd",
     "tests/integration/end_to_end_contracts.test.ts": "04e85213d3b7ecc02e5f161c8aef34a59e5743f93ef43174da98a3bdc2b170dd",
+    "tests/unit/alignment_indicators.test.ts": "93b57fe6b592b17296bd3347506d3b14ad34d8a7b8785a20e203c81414028683",
+    "tests/unit/blacklist.test.ts": "298723d21136edd31934725ea6c11e1c7585f687447ba180427a5a50d2d8f6f6",
     "tests/unit/chat_and_arena.test.ts": "dd6f15f90fad5d6d5bc3316819cb7036d9fe414f538bc980ec859ceb0ff3dc8f",
+    "tests/unit/client-allowlist.test.ts": "8769c96536e3988bfcdba5a5b663a100ddeee8c9d6c1fcd662670ddb6b005b62",
     "tests/unit/ecosystem_hub.test.ts": "f4128140c06503d40954c57155e39348562aa2fd3f0fbba715003170977a7ffb",
     "tests/unit/intelligence_and_deprecation.test.ts": "3f586067009aec09c209cdd78c6950c10739fd7d2bdc3e5967d1417cad885281",
     "tests/unit/inventory_and_lifecycle.test.ts": "d229f2b4625a8d05db4d8147ec2671c6ec96e431bed71a43cb9b20f5475b97e9",
+    "tests/unit/inventory_watcher.test.ts": "f102a56b1b157f88d4df668dbb911547f8431eae475b4dccf93f7c3b130e3ae1",
     "tests/unit/smart_link_ingestion.test.ts": "a13faa4ba80b36a91c220f5cac9d126c9b3e88b4189a9174f4d84f6830af23db",
     "evals/datasets/intelligence_and_deprecation.jsonl": "86208b386208f17ece502c5164d34ab5bc65117c39cb8129b01d21b192253e32",
     "evals/datasets/smart_link_ingestion.jsonl": "a05200057be4f5bd9b9157e31023b5b4fd4c0accf530bd04026e899b38c75cdd",
     "evals/rubrics.yaml": "96c5894875fccf13d3ebef8cf6807d491fba6866bc4190b540e8a9592b90ffac"
   },
-  "history": [],
-  "contracts_locked_at": "2026-12-05T17:59:48.648969+00:00",
-  "verification_locked_at": "2026-12-05T18:20:25.019546+00:00"
+  "history": [
+    {
+      "action": "unlock",
+      "reason": "FEAT-ALIGNMENT-BADGE-001",
+      "timestamp": "2026-12-06T19:11:16.194659+00:00"
+    },
+    {
+      "action": "unlock",
+      "reason": "FEAT-BLACKLIST-001",
+      "timestamp": "2026-12-07T13:59:00.454803+00:00"
+    },
+    {
+      "action": "unlock",
+      "reason": "FEAT-FS-WATCH-PARTIAL-001",
+      "timestamp": "2026-12-07T14:20:42.058311+00:00"
+    }
+  ],
+  "contracts_locked_at": "2026-12-07T18:54:19.884277+00:00",
+  "verification_locked_at": "2026-12-07T18:54:19.920599+00:00"
 }

@@ -1,22 +1,34 @@
-import type {
-  ArenaSession,
-  ArenaStreamDeltaEvent,
-  ArenaTurn,
-  ArenaVoteChoice,
-  ExternalAppLink,
-  IngestionJob,
-  InventorySnapshot,
-  LinkResolutionPreview,
-  ModelCategory,
-  ModelNote,
-  ModelRecord,
+import {
+  BLACKLIST_REMOVAL_ACK_PHRASE,
+  isValidBlacklistRemovalAck,
+  type AlignmentProfile,
+  type ArenaSession,
+  type ArenaStreamDeltaEvent,
+  type ArenaTurn,
+  type ArenaVoteChoice,
+  type BlacklistAdditionResult,
+  type BlacklistEntry,
+  type BlacklistTargetKind,
+  type ExternalAppLink,
+  type IngestionJob,
+  type InventorySnapshot,
+  type LinkResolutionPreview,
+  type ModelCategory,
+  type ModelNote,
+  type ModelRecord,
 } from "../../contracts/index.js";
 
+export { BLACKLIST_REMOVAL_ACK_PHRASE, isValidBlacklistRemovalAck };
+
 export type {
+  AlignmentProfile,
   ArenaSession,
   ArenaStreamDeltaEvent,
   ArenaTurn,
   ArenaVoteChoice,
+  BlacklistAdditionResult,
+  BlacklistEntry,
+  BlacklistTargetKind,
   ExternalAppLink,
   IngestionJob,
   InventorySnapshot,
@@ -95,6 +107,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ category }),
     }),
+  setAlignment: (modelId: string, alignmentProfile: AlignmentProfile | null) =>
+    requestJson<ModelRecord>(`/api/models/${encodeURIComponent(modelId)}/alignment`, {
+      method: "PUT",
+      body: JSON.stringify({ alignmentProfile }),
+    }),
   deleteWeights: (modelId: string) =>
     requestJson<{ deleted: boolean }>(
       `/api/models/${encodeURIComponent(modelId)}/weights`,
@@ -121,6 +138,26 @@ export const api = {
         }),
       },
     ),
+
+  // Blacklist
+  listBlacklist: () =>
+    requestJson<{ entries: BlacklistEntry[]; requiredAckPhrase: string }>(
+      "/api/blacklist",
+    ),
+  addBlacklistEntry: (params: {
+    input: string;
+    kind?: "auto" | BlacklistTargetKind;
+    repoId?: string | null;
+  }) =>
+    requestJson<BlacklistAdditionResult>("/api/blacklist", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  removeBlacklistEntries: (ids: readonly string[], acknowledgment: string) =>
+    requestJson<{ removedIds: string[] }>("/api/blacklist/remove", {
+      method: "POST",
+      body: JSON.stringify({ ids, acknowledgment }),
+    }),
 
   // Ingestion
   listIngestionJobs: () =>

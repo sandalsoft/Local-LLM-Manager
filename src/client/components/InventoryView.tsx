@@ -2,8 +2,10 @@ import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   Archive,
+  Download,
   ExternalLink,
   FileText,
+  Loader2,
   Lock,
   MessageSquarePlus,
   Pause,
@@ -17,6 +19,7 @@ import {
 } from "lucide-react";
 import type { ModelCategory, SecurityScanTag } from "../../../contracts/glossary.js";
 import { api, ApiClientError, formatBytes, type ModelRecord } from "../api.js";
+import { AlignmentBadge } from "./AlignmentBadge.js";
 
 const ALL_CATEGORIES: ReadonlyArray<{ value: "all" | ModelCategory; label: string }> = [
   { value: "all", label: "All Categories" },
@@ -48,6 +51,8 @@ function scanBadgeClasses(tag: SecurityScanTag): string {
 
 function stateBadgeClasses(state: ModelRecord["runtimeState"]): string {
   switch (state) {
+    case "downloading":
+      return "bg-sky-500/20 text-sky-300 border-sky-500/40 animate-pulse";
     case "running":
       return "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
     case "paused":
@@ -80,7 +85,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onInventoryChanged,
 }) => {
   const [statusFilter, setStatusFilter] = useState<
-    "all" | "running" | "paused" | "downloaded" | "deprecated"
+    | "all"
+    | "downloading"
+    | "running"
+    | "paused"
+    | "downloaded"
+    | "unrestricted"
+    | "deprecated"
   >("all");
   const [categoryFilter, setCategoryFilter] = useState<"all" | ModelCategory>("all");
   const [search, setSearch] = useState("");
@@ -96,6 +107,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return models.filter((m) => {
       if (statusFilter === "deprecated") {
         if (m.deprecationState !== "deprecated") return false;
+      } else if (statusFilter === "unrestricted") {
+        if (m.alignmentProfile !== "ablated" && m.alignmentProfile !== "uncensored") {
+          return false;
+        }
       } else if (statusFilter !== "all" && m.runtimeState !== statusFilter) {
         return false;
       }
@@ -104,7 +119,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       }
       if (search.trim()) {
         const q = search.toLowerCase();
-        const hay = `${m.name} ${m.family} ${m.quantization ?? ""} ${m.securityScanTag} ${m.note?.markdown ?? ""} ${(m.note?.tags ?? []).join(" ")}`.toLowerCase();
+        const hay = `${m.name} ${m.family} ${m.quantization ?? ""} ${m.alignmentProfile} ${m.securityScanTag} ${m.note?.markdown ?? ""} ${(m.note?.tags ?? []).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -114,9 +129,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const counts = useMemo(
     () => ({
       all: models.length,
+      downloading: models.filter((m) => m.runtimeState === "downloading").length,
       running: models.filter((m) => m.runtimeState === "running").length,
       paused: models.filter((m) => m.runtimeState === "paused").length,
       downloaded: models.filter((m) => m.runtimeState === "downloaded").length,
+      unrestricted: models.filter(
+        (m) => m.alignmentProfile === "ablated" || m.alignmentProfile === "uncensored",
+      ).length,
       deprecated: models.filter((m) => m.deprecationState === "deprecated").length,
     }),
     [models],
@@ -152,9 +171,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           {(
             [
               ["all", `All (${counts.all})`],
+              ["downloading", `Downloading (${counts.downloading})`],
               ["running", `Running (${counts.running})`],
               ["paused", `Paused (${counts.paused})`],
               ["downloaded", `Downloaded (${counts.downloaded})`],
+              ["unrestricted", `Ablated / Uncensored (${counts.unrestricted})`],
               ["deprecated", `Deprecated (${counts.deprecated})`],
             ] as const
           ).map(([key, label]) => (
@@ -251,7 +272,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filteredModels.map((model) => {
+            const isDownloading = model.runtimeState === "downloading";
             const isRunnableChat =
+              !isDownloading &&
               (model.backend === "ollama" || model.backend === "llama_cpp") &&
               (model.category === "general_purpose" ||
                 model.category === "coding" ||
@@ -263,31 +286,50 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <div
                 key={model.id}
                 className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
-                  model.deprecationState === "deprecated"
-                    ? "border-amber-500/35 bg-slate-900/50"
-                    : "border-slate-800 bg-slate-900/80 hover:border-slate-700"
+                  isDownloading
+                    ? "border-sky-500/40 bg-slate-900/70"
+                    : model.deprecationState === "deprecated"
+                      ? "border-amber-500/35 bg-slate-900/50"
+                      : "border-slate-800 bg-slate-900/80 hover:border-slate-700"
                 }`}
               >
                 <div>
-                  {/* Card Top Badges: State + Malware Scan Classification Tag */}
+                  {/* Card Top Badges: State + Alignment Badge + Malware Scan Classification Tag */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium uppercase ${stateBadgeClasses(model.runtimeState)}`}
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                      {model.runtimeState}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium uppercase ${stateBadgeClasses(model.runtimeState)}`}
+                      >
+                        {isDownloading ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                        )}
+                        {model.runtimeState}
+                      </span>
+
+                      <AlignmentBadge
+                        profile={model.alignmentProfile}
+                        locked={model.alignmentLocked}
+                      />
+                    </div>
 
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] ${scanBadgeClasses(model.securityScanTag)}`}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] ${
+                        isDownloading
+                          ? "border-sky-500/30 bg-sky-500/10 text-sky-300"
+                          : scanBadgeClasses(model.securityScanTag)
+                      }`}
                       title={`Security scan status: ${model.securityScanStatus}`}
                     >
-                      {model.securityScanStatus === "unsafe" ? (
+                      {isDownloading ? (
+                        <Download className="h-3 w-3" />
+                      ) : model.securityScanStatus === "unsafe" ? (
                         <ShieldX className="h-3 w-3" />
                       ) : (
                         <ShieldCheck className="h-3 w-3" />
                       )}
-                      {model.securityScanTag}
+                      {isDownloading ? "scan-pending" : model.securityScanTag}
                     </span>
                   </div>
 
@@ -310,9 +352,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {model.quantization}
                       </span>
                     )}
-                    <span className="rounded bg-slate-800 px-2 py-0.5 font-mono">
-                      RAM ~{formatBytes(model.estimatedRamBytes)}
-                    </span>
+                    {isDownloading ? (
+                      <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-sky-300">
+                        {formatBytes(model.fileSizeBytes)} on disk (partial)
+                      </span>
+                    ) : (
+                      <span className="rounded bg-slate-800 px-2 py-0.5 font-mono">
+                        RAM ~{formatBytes(model.estimatedRamBytes)}
+                      </span>
+                    )}
                   </div>
 
                   {/* Category Picker */}
@@ -407,6 +455,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 {/* Card Footer Actions */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
                   <div className="flex flex-wrap gap-1.5">
+                    {isDownloading && (
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-950/30 px-2.5 py-1 text-xs text-sky-300">
+                        <Loader2 className="h-3 w-3 animate-spin" /> Waiting for
+                        download to finish...
+                      </span>
+                    )}
                     {(model.backend === "ollama" || model.backend === "llama_cpp") && (
                       <>
                         {model.runtimeState === "downloaded" ||

@@ -22,6 +22,7 @@ terms:
 
   - term: "RuntimeState"
     enum_values:
+      - "downloading"
       - "downloaded"
       - "loading"
       - "running"
@@ -29,7 +30,8 @@ terms:
       - "stopping"
       - "error"
     definition: >
-      Live execution lifecycle state of a ModelRecord on the host machine.
+      Live storage and execution lifecycle state of a ModelRecord on the host machine, including
+      partial or actively streaming external/internal weight downloads (`downloading`).
 
   - term: "ModelCategory"
     enum_values:
@@ -44,6 +46,16 @@ terms:
     definition: >
       Primary functional modality or specialization assigned automatically (and optionally locked
       by the operator) to each ModelRecord.
+
+  - term: "AlignmentProfile"
+    enum_values:
+      - "aligned"
+      - "ablated"
+      - "uncensored"
+    definition: >
+      Refusal/guardrail alignment indicator automatically inferred from model, repository, filename,
+      and ModelNote tags (or manually locked by the operator), distinguishing standard aligned models
+      from representation-ablated ("abliterated" / orthogonalized) weights and uncensored fine-tunes.
 
   - term: "DeprecationState"
     enum_values:
@@ -131,6 +143,17 @@ terms:
     definition: >
       Host Apple Silicon unified memory accounting structure tracking total physical RAM (128 GB baseline),
       configured OS safety reserve (default 16 GB), active model allocations, and remaining allocatable bytes.
+
+  - term: "BlacklistEntry"
+    enum_values:
+      - "user"
+      - "repo"
+      - "model"
+    definition: >
+      Operator-managed download block rule targeting a Hugging Face user/organization, repository
+      (`namespace/repo`), or model artifact/name. Blacklisting a model automatically cascades to blacklist
+      its associated repository and Hugging Face user; removing any entry requires typing an explicit
+      acknowledgment phrase (`"i understand i'm downloading a model that I shouldn't"`).
 
 ## Out of Scope
 out_of_scope:

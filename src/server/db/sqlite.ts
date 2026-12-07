@@ -4,12 +4,49 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   ArenaSession,
   ArenaTurn,
+  BlacklistEntry,
   ExternalAppLink,
   IngestionJob,
   MalwareScanVerdict,
   ModelNote,
   ModelRecord,
 } from "../../../contracts/index.js";
+import { detectAlignmentProfile } from "../utils/model-metadata.js";
+
+function hydrateModelRecord(raw: ModelRecord): ModelRecord {
+  if (raw.alignmentProfile && typeof raw.alignmentLocked === "boolean") {
+    return raw;
+  }
+  return {
+    ...raw,
+    alignmentProfile:
+      raw.alignmentProfile ??
+      detectAlignmentProfile({
+        name: raw.name,
+        filePath: raw.filePath,
+        tags: raw.note?.tags,
+      }),
+    alignmentLocked: raw.alignmentLocked ?? false,
+  };
+}
+
+function hydrateIngestionJob(raw: IngestionJob): IngestionJob {
+  if (!raw.selectedCandidate) {
+    return raw;
+  }
+  const cand = raw.selectedCandidate;
+  if (typeof cand.blacklisted === "boolean" && Array.isArray(cand.blacklistEntryIds)) {
+    return raw;
+  }
+  return {
+    ...raw,
+    selectedCandidate: {
+      ...cand,
+      blacklisted: cand.blacklisted ?? false,
+      blacklistEntryIds: cand.blacklistEntryIds ?? [],
+    },
+  };
+}
 
 export class LocalSqliteStore {
   public readonly db: DatabaseSync;
@@ -88,6 +125,13 @@ export class LocalSqliteStore {
         month_key TEXT PRIMARY KEY,
         spent_usd REAL NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS blacklist_entries (
+        id TEXT PRIMARY KEY,
+        canonical_key TEXT NOT NULL UNIQUE,
+        entry_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
     `);
   }
 
@@ -114,14 +158,14 @@ export class LocalSqliteStore {
     const row = this.db
       .prepare("SELECT record_json FROM models WHERE id = ?")
       .get(id) as { record_json: string } | undefined;
-    return row ? (JSON.parse(row.record_json) as ModelRecord) : null;
+    return row ? hydrateModelRecord(JSON.parse(row.record_json) as ModelRecord) : null;
   }
 
   public getModelByFingerprint(fingerprint: string): ModelRecord | null {
     const row = this.db
       .prepare("SELECT record_json FROM models WHERE fingerprint = ?")
       .get(fingerprint) as { record_json: string } | undefined;
-    return row ? (JSON.parse(row.record_json) as ModelRecord) : null;
+    return row ? hydrateModelRecord(JSON.parse(row.record_json) as ModelRecord) : null;
   }
 
   public listModels(): ModelRecord[] {
@@ -129,7 +173,7 @@ export class LocalSqliteStore {
       .prepare("SELECT record_json FROM models")
       .all() as Array<{ record_json: string }>;
     return rows
-      .map((r) => JSON.parse(r.record_json) as ModelRecord)
+      .map((r) => hydrateModelRecord(JSON.parse(r.record_json) as ModelRecord))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -249,14 +293,14 @@ export class LocalSqliteStore {
     const row = this.db
       .prepare("SELECT job_json FROM ingestion_jobs WHERE id = ?")
       .get(id) as { job_json: string } | undefined;
-    return row ? (JSON.parse(row.job_json) as IngestionJob) : null;
+    return row ? hydrateIngestionJob(JSON.parse(row.job_json) as IngestionJob) : null;
   }
 
   public listIngestionJobs(): IngestionJob[] {
     const rows = this.db
       .prepare("SELECT job_json FROM ingestion_jobs ORDER BY created_at DESC")
       .all() as Array<{ job_json: string }>;
-    return rows.map((r) => JSON.parse(r.job_json) as IngestionJob);
+    return rows.map((r) => hydrateIngestionJob(JSON.parse(r.job_json) as IngestionJob));
   }
 
   public upsertArenaSessionMeta(params: {
@@ -408,6 +452,55 @@ export class LocalSqliteStore {
       )
       .run(key, next);
     return next;
+  }
+
+  public upsertBlacklistEntry(canonicalKey: string, entry: BlacklistEntry): BlacklistEntry {
+    const existing = this.getBlacklistEntryByCanonicalKey(canonicalKey);
+    if (existing) {
+      return existing;
+    }
+    this.db
+      .prepare(
+        `
+        INSERT INTO blacklist_entries (id, canonical_key, entry_json, created_at)
+        VALUES (?, ?, ?, ?)
+      `,
+      )
+      .run(entry.id, canonicalKey, JSON.stringify(entry), entry.createdAt);
+    return entry;
+  }
+
+  public getBlacklistEntryById(id: string): BlacklistEntry | null {
+    const row = this.db
+      .prepare("SELECT entry_json FROM blacklist_entries WHERE id = ?")
+      .get(id) as { entry_json: string } | undefined;
+    return row ? (JSON.parse(row.entry_json) as BlacklistEntry) : null;
+  }
+
+  public getBlacklistEntryByCanonicalKey(canonicalKey: string): BlacklistEntry | null {
+    const row = this.db
+      .prepare("SELECT entry_json FROM blacklist_entries WHERE canonical_key = ?")
+      .get(canonicalKey) as { entry_json: string } | undefined;
+    return row ? (JSON.parse(row.entry_json) as BlacklistEntry) : null;
+  }
+
+  public listBlacklistEntries(): BlacklistEntry[] {
+    const rows = this.db
+      .prepare("SELECT entry_json FROM blacklist_entries ORDER BY created_at DESC, id ASC")
+      .all() as Array<{ entry_json: string }>;
+    return rows.map((r) => JSON.parse(r.entry_json) as BlacklistEntry);
+  }
+
+  public deleteBlacklistEntries(ids: readonly string[]): string[] {
+    const deleted: string[] = [];
+    const stmt = this.db.prepare("DELETE FROM blacklist_entries WHERE id = ?");
+    for (const id of ids) {
+      const res = stmt.run(id);
+      if (res.changes > 0) {
+        deleted.push(id);
+      }
+    }
+    return deleted;
   }
 
   public close(): void {

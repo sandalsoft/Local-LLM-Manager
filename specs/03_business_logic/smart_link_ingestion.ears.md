@@ -47,6 +47,20 @@ Defines deterministic extraction of Hugging Face model repositories from pasted 
   - `WHEN` the remaining bytes finish downloading and pass digest + `MalwareScanner` checks
   - `THEN` HTTP `Range: bytes=...` resumes from the partial offset without re-downloading prior bytes, registers the `ModelRecord` in `InventoryService`, runs `DeprecationEngine`, and marks `IngestionJob = completed`
 
+### `REQ-ING-007` — `AlignmentProfile` Indicator on `QuantizationCandidate` Previews
+- **EARS:** `WHEN VariantSelector constructs QuantizationCandidate entries for a resolved repository, THE VariantSelector SHALL populate alignmentProfile (aligned, ablated, or uncensored) on each QuantizationCandidate from the repository ID, candidate filename, and repository tags.`
+- **Acceptance Skeleton:**
+  - `GIVEN` Hugging Face repositories `mlabonne/Qwen3-32B-abliterated-GGUF` and `cognitivecomputations/dolphin-2.9-llama3-8b-gguf`
+  - `WHEN` `SmartIngestionService` resolves each repository
+  - `THEN` candidates from the first carry `alignmentProfile = ablated` and candidates from the second carry `alignmentProfile = uncensored`
+
+### `REQ-ING-008` — User, Repository & Model Download Blacklist with Cascading Model Rules and Typed Removal Acknowledgment
+- **EARS:** `WHEN the operator blacklists a URL or Hugging Face user, repository, or model name, THE BlacklistService SHALL persist the matching BlacklistEntry rule(s) in SQLite and, IF a model is blacklisted, SHALL also blacklist its resolved repository and Hugging Face user; WHILE any BlacklistEntry matches an IngestionJob or QuantizationCandidate, THE SmartIngestionService SHALL exclude blacklisted candidates from automatic pre-selection and reject download start or resume with BLACKLISTED_ENTITY_BLOCKED UNTIL the operator removes the blocking BlacklistEntry rule(s) by submitting the explicit acknowledgment phrase "i understand i'm downloading a model that I shouldn't".`
+- **Acceptance Skeleton:**
+  - `GIVEN` the operator blacklists model `https://huggingface.co/EvilOrg/BadModel-GGUF/blob/main/BadModel-Q8_0.gguf`
+  - `WHEN` any download is attempted for `BadModel-Q8_0.gguf`, `EvilOrg/BadModel-GGUF`, or another repository under `EvilOrg`
+  - `THEN` `BlacklistService` has blacklisted the model, its repo `EvilOrg/BadModel-GGUF`, and user `EvilOrg`, `SmartIngestionService` blocks downloading with `BLACKLISTED_ENTITY_BLOCKED`, and removing the blacklist entries fails with `BLACKLIST_ACK_REQUIRED` unless the exact acknowledgment phrase `"i understand i'm downloading a model that I shouldn't"` is provided
+
 ## Out of Scope
 - Paid X/Twitter API keys or headless browser scraping of login-walled posts
 - Automatic bypassing of Hugging Face gated license agreements without an operator-supplied `HF_TOKEN`

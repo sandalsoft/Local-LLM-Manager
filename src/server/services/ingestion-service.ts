@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   ContractDomainError,
+  type BlacklistEntry,
   type DeprecationEngineContract,
   type HostProbePortContract,
   type HuggingFaceFileEntry,
@@ -21,10 +22,12 @@ import {
 import type { LocalSqliteStore } from "../db/sqlite.js";
 import {
   classifyModelHeuristic,
+  detectAlignmentProfile,
   detectArtifactFormat,
   estimateRamBytes,
   extractQuantization,
 } from "../utils/model-metadata.js";
+import type { BlacklistService } from "./blacklist-service.js";
 import type { InventoryService } from "./inventory-service.js";
 
 const TEN_GB_BYTES = 10 * 1024 ** 3; // 10,737,418,240 bytes
@@ -138,8 +141,29 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
     private readonly hostProbe: HostProbePortContract,
     private readonly downloadDirectory: string,
     private readonly telemetry: TelemetryEmitterContract,
+    private readonly blacklistService: BlacklistService,
   ) {
     fs.mkdirSync(path.resolve(this.downloadDirectory), { recursive: true });
+    this.blacklistService.onEntriesAdded(async () => {
+      await this.pauseActiveBlacklistedDownloads();
+    });
+  }
+
+  private async pauseActiveBlacklistedDownloads(): Promise<void> {
+    for (const jobId of Array.from(this.activeAborters.keys())) {
+      const job = this.store.getIngestionJob(jobId);
+      if (!job || job.status !== "downloading") continue;
+      const matches = this.blacklistService.checkTargetSync({
+        resolvedRepoId: job.resolvedRepoId,
+        candidateRepoId: job.selectedCandidate?.repoId ?? null,
+        fileName: job.selectedCandidate?.fileName ?? null,
+        downloadUrl: job.selectedCandidate?.downloadUrl ?? null,
+        sourceInput: job.sourceInput,
+      });
+      if (matches.length > 0) {
+        await this.controlJob(jobId, "pause").catch(() => undefined);
+      }
+    }
   }
 
   public async resolveInput(input: string): Promise<LinkResolutionPreview> {
@@ -219,12 +243,23 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
       this.store.upsertIngestionJob(job);
       this.emitJobStateTelemetry(job, startMs);
 
+      const matchMap = new Map<string, BlacklistEntry>();
+      for (const repo of candidateRepos) {
+        for (const m of this.blacklistService.checkTargetSync({
+          resolvedRepoId: repo,
+          sourceInput: trimmed,
+        })) {
+          matchMap.set(m.id, m);
+        }
+      }
+
       return {
         job,
         resolvedRepoId: null,
         candidateRepos,
         candidates: [],
         recommendedCandidate: null,
+        blacklistMatches: Array.from(matchMap.values()),
       };
     }
 
@@ -317,6 +352,14 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
     const targetEnvelope = Math.floor(allocatableCeiling * 0.65);
 
     const rawCandidates: Array<Omit<QuantizationCandidate, "recommended">> = [];
+    const blacklistMatchMap = new Map<string, BlacklistEntry>();
+
+    for (const m of this.blacklistService.checkTargetSync({
+      resolvedRepoId: baseMeta.repoId,
+      sourceInput: params.sourceInput,
+    })) {
+      blacklistMatchMap.set(m.id, m);
+    }
 
     const collectFromRepo = (
       repo: HuggingFaceRepoMetadata,
@@ -343,11 +386,28 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
         const fitsTargetEnvelope = estRam <= targetEnvelope;
         const fitsAllocatableCeiling = estRam <= allocatableCeiling;
         const downloadUrl = `https://huggingface.co/${repo.repoId}/resolve/main/${file.path}`;
+        const fileName = path.basename(file.path);
+        const alignmentProfile = detectAlignmentProfile({
+          name: file.path,
+          repoId: repo.repoId,
+          tags: [...baseMeta.tags, ...repo.tags],
+        });
+        const matchedBlacklist = this.blacklistService.checkTargetSync({
+          resolvedRepoId: baseMeta.repoId,
+          candidateRepoId: repo.repoId,
+          fileName,
+          downloadUrl,
+          sourceInput: params.sourceInput,
+        });
+        for (const m of matchedBlacklist) {
+          blacklistMatchMap.set(m.id, m);
+        }
+        const isBlacklisted = matchedBlacklist.length > 0;
 
         rawCandidates.push({
           id: `${repo.repoId}:${file.path}`,
           repoId: repo.repoId,
-          fileName: path.basename(file.path),
+          fileName,
           downloadUrl,
           format,
           quantization: quant,
@@ -357,11 +417,15 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
           fitsTargetEnvelope,
           fitsAllocatableCeiling,
           communityConversion: isCommunity,
+          alignmentProfile,
           securityScanStatus: sec.status,
           securityScanTag: sec.tag,
           sha256: file.sha256,
-          rationale:
-            sec.status === "unsafe"
+          blacklisted: isBlacklisted,
+          blacklistEntryIds: matchedBlacklist.map((m) => m.id),
+          rationale: isBlacklisted
+            ? `Blocked by blacklist (${matchedBlacklist.map((m) => `${m.kind}: ${m.target}`).join(", ")})`
+            : sec.status === "unsafe"
               ? "Excluded: flagged unsafe by Hugging Face security scan"
               : fitsTargetEnvelope
                 ? `Fits <= 65% MemoryBudget envelope (${(estRam / 1024 ** 3).toFixed(1)} GB <= ${(targetEnvelope / 1024 ** 3).toFixed(1)} GB)`
@@ -377,9 +441,9 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
       collectFromRepo(cRepo, true);
     }
 
-    // REQ-ING-003 & REQ-ING-004: Safe candidates only for pre-selection
+    // REQ-ING-003, REQ-ING-004 & REQ-ING-008: Safe, non-blacklisted candidates only for pre-selection
     const safePool = rawCandidates.filter(
-      (c) => c.securityScanStatus !== "unsafe",
+      (c) => c.securityScanStatus !== "unsafe" && !c.blacklisted,
     );
 
     const hasSafeGguf = safePool.some((c) => c.format === "gguf");
@@ -413,6 +477,7 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
       }))
       .sort((a, b) => {
         if (a.recommended !== b.recommended) return a.recommended ? -1 : 1;
+        if (a.blacklisted !== b.blacklisted) return a.blacklisted ? 1 : -1;
         if ((a.securityScanStatus === "unsafe") !== (b.securityScanStatus === "unsafe")) {
           return a.securityScanStatus === "unsafe" ? 1 : -1;
         }
@@ -471,6 +536,7 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
       candidateRepos: params.candidateRepos,
       candidates,
       recommendedCandidate,
+      blacklistMatches: Array.from(blacklistMatchMap.values()),
     };
   }
 
@@ -491,12 +557,52 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
     }
 
     const cachedCandidates = this.candidateCache.get(job.id) ?? [];
-    const candidate = params.candidateId
+    let candidate = params.candidateId
       ? (cachedCandidates.find((c) => c.id === params.candidateId) ??
         (job.selectedCandidate?.id === params.candidateId
           ? job.selectedCandidate
           : null))
       : job.selectedCandidate;
+
+    // Fallback when job.selectedCandidate was null because the repo was blacklisted at resolve time
+    if (!candidate && !params.candidateId && cachedCandidates.length > 0) {
+      const nonBlacklistedSafe = cachedCandidates
+        .filter((c) => {
+          if (c.securityScanStatus === "unsafe") return false;
+          const liveMatches = this.blacklistService.checkTargetSync({
+            resolvedRepoId: job.resolvedRepoId,
+            candidateRepoId: c.repoId,
+            fileName: c.fileName,
+            downloadUrl: c.downloadUrl,
+            sourceInput: job.sourceInput,
+          });
+          return liveMatches.length === 0;
+        })
+        .sort((a, b) => {
+          if (a.fitsTargetEnvelope !== b.fitsTargetEnvelope) {
+            return a.fitsTargetEnvelope ? -1 : 1;
+          }
+          return b.qualityRank - a.qualityRank;
+        });
+      candidate = nonBlacklistedSafe[0] ?? cachedCandidates[0] ?? null;
+    }
+
+    // REQ-ING-008: Live blacklist gate before initiating any byte download
+    const blacklistMatches = this.blacklistService.checkTargetSync({
+      resolvedRepoId: job.resolvedRepoId,
+      candidateRepoId: candidate?.repoId ?? job.resolvedRepoId,
+      fileName: candidate?.fileName ?? null,
+      downloadUrl: candidate?.downloadUrl ?? null,
+      sourceInput: job.sourceInput,
+    });
+    if (blacklistMatches.length > 0) {
+      throw new ContractDomainError({
+        code: "BLACKLISTED_ENTITY_BLOCKED",
+        requirementId: "REQ-ING-008",
+        message: `Download blocked by blacklist (${blacklistMatches.map((m) => `${m.kind} "${m.target}"`).join(", ")}). Remove from the blacklist with explicit acknowledgment before downloading.`,
+        metadata: { matchedEntries: blacklistMatches },
+      });
+    }
 
     if (!candidate) {
       throw new ContractDomainError({
@@ -504,6 +610,12 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
         message: `No downloadable QuantizationCandidate selected for job "${job.id}"`,
       });
     }
+
+    const refreshedCandidate: QuantizationCandidate = {
+      ...candidate,
+      blacklisted: false,
+      blacklistEntryIds: [],
+    };
 
     const destDir = path.resolve(
       params.targetDirectory ?? this.downloadDirectory,
@@ -524,16 +636,16 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
       });
     }
 
-    const finalDestPath = path.join(destDir, candidate.fileName);
+    const finalDestPath = path.join(destDir, refreshedCandidate.fileName);
     const updatedJob: IngestionJob = {
       ...job,
-      selectedCandidate: candidate,
+      selectedCandidate: refreshedCandidate,
       targetBackend:
-        candidate.format === "gguf" ? "llama_cpp" : "local_directory",
+        refreshedCandidate.format === "gguf" ? "llama_cpp" : "local_directory",
       destinationPath: finalDestPath,
       status: "downloading",
       bytesDownloaded: 0,
-      totalBytes: candidate.fileSizeBytes,
+      totalBytes: refreshedCandidate.fileSizeBytes,
       errorMessage: null,
       updatedAt: new Date().toISOString(),
     };
@@ -760,6 +872,23 @@ export class SmartIngestionService implements SmartIngestionServiceContract {
         code: "VALIDATION_ERROR",
         requirementId: "REQ-ING-006",
         message: `IngestionJob "${jobId}" is not in a resumable paused state`,
+      });
+    }
+
+    // REQ-ING-008: Re-check blacklist before resuming download
+    const resumeBlacklistMatches = this.blacklistService.checkTargetSync({
+      resolvedRepoId: job.resolvedRepoId,
+      candidateRepoId: job.selectedCandidate.repoId,
+      fileName: job.selectedCandidate.fileName,
+      downloadUrl: job.selectedCandidate.downloadUrl,
+      sourceInput: job.sourceInput,
+    });
+    if (resumeBlacklistMatches.length > 0) {
+      throw new ContractDomainError({
+        code: "BLACKLISTED_ENTITY_BLOCKED",
+        requirementId: "REQ-ING-008",
+        message: `Resume blocked by blacklist (${resumeBlacklistMatches.map((m) => `${m.kind} "${m.target}"`).join(", ")}). Remove from the blacklist with explicit acknowledgment before downloading.`,
+        metadata: { matchedEntries: resumeBlacklistMatches },
       });
     }
 

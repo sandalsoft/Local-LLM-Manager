@@ -24,32 +24,22 @@ import {
 import type { LocalSqliteStore } from "../db/sqlite.js";
 import {
   classifyModelHeuristic,
+  detectAlignmentProfile,
   estimateRamBytes,
   parseModelIdentity,
 } from "../utils/model-metadata.js";
+import {
+  IGNORED_WALK_DIRS,
+  inspectCandidateModelFilePath,
+  InventoryDirectoryWatcher,
+  type InspectedModelPath,
+} from "./inventory-watcher.js";
 
 const DEFAULT_OS_RESERVE_BYTES = 16 * 1024 ** 3; // 16 GB OS safety reserve
-const MODEL_EXTENSIONS = new Set([
-  ".gguf",
-  ".safetensors",
-  ".pt",
-  ".pth",
-  ".bin",
-  ".ckpt",
-  ".pkl",
-  ".pickle",
-]);
-const IGNORED_DIRS = new Set([
-  ".git",
-  "node_modules",
-  "dist",
-  "data",
-  "logs",
-  ".asep",
-  "__pycache__",
-  ".venv",
-  "venv",
-]);
+
+interface DiscoveredDiskArtifact extends InspectedModelPath {
+  readonly stat: fs.Stats;
+}
 
 function stableModelId(prefix: string, canonicalKey: string): string {
   const digest = createHash("sha256")
@@ -62,8 +52,8 @@ function stableModelId(prefix: string, canonicalKey: string): string {
 async function walkModelFiles(
   rootDir: string,
   maxDepth = 5,
-): Promise<Array<{ filePath: string; stat: fs.Stats }>> {
-  const results: Array<{ filePath: string; stat: fs.Stats }> = [];
+): Promise<DiscoveredDiskArtifact[]> {
+  const results: DiscoveredDiskArtifact[] = [];
   if (!fs.existsSync(rootDir)) return results;
 
   const walk = async (dir: string, depth: number): Promise<void> => {
@@ -76,18 +66,25 @@ async function walkModelFiles(
     }
 
     for (const entry of entries) {
-      if (IGNORED_DIRS.has(entry.name)) continue;
-      if (entry.name.startsWith(".") && entry.name !== ".ollama") continue;
+      if (IGNORED_WALK_DIRS.has(entry.name)) continue;
 
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
+        // Skip hidden directories except .ollama and Safari *.download packages
+        if (
+          entry.name.startsWith(".") &&
+          entry.name !== ".ollama" &&
+          !entry.name.toLowerCase().endsWith(".download")
+        ) {
+          continue;
+        }
         await walk(fullPath, depth + 1);
       } else if (entry.isFile()) {
-        const ext = path.extname(entry.name).toLowerCase();
-        if (MODEL_EXTENSIONS.has(ext)) {
+        const inspected = inspectCandidateModelFilePath(fullPath);
+        if (inspected) {
           try {
             const stat = await fs.promises.stat(fullPath);
-            results.push({ filePath: path.resolve(fullPath), stat });
+            results.push({ ...inspected, stat });
           } catch {
             // Skip vanished file
           }
@@ -105,19 +102,44 @@ export class InventoryService implements InventoryServiceContract {
   private deprecationEngine: DeprecationEngineContract | null = null;
   private ecosystemService: EcosystemServiceContract | null = null;
   private readonly extraRegisteredPaths = new Set<string>();
+  private watcher: InventoryDirectoryWatcher | null = null;
+  private activeRefreshPromise: Promise<InventorySnapshot> | null = null;
+  private pendingQueuedRefresh = false;
+
+  public startDirectoryWatcher(settleMs?: number): void {
+    if (this.watcher) return;
+    this.watcher = new InventoryDirectoryWatcher(
+      this.scanDirectories,
+      () => this.refreshInventory(),
+      settleMs,
+    );
+    this.watcher.start();
+  }
+
+  public stopDirectoryWatcher(): void {
+    if (this.watcher) {
+      this.watcher.close();
+      this.watcher = null;
+    }
+  }
 
   public trackDownloadedFilePath(filePath: string): void {
     this.extraRegisteredPaths.add(path.resolve(filePath));
   }
 
-  private async collectExtraRegisteredFiles(): Promise<Array<{ filePath: string; stat: fs.Stats }>> {
-    const out: Array<{ filePath: string; stat: fs.Stats }> = [];
+  private async collectExtraRegisteredFiles(): Promise<DiscoveredDiskArtifact[]> {
+    const out: DiscoveredDiskArtifact[] = [];
     const scannedRoots = this.scanDirectories.map((d) => path.resolve(d));
     for (const p of this.extraRegisteredPaths) {
       if (scannedRoots.some((root) => p.startsWith(root + path.sep))) continue;
+      const inspected = inspectCandidateModelFilePath(p);
+      if (!inspected) {
+        this.extraRegisteredPaths.delete(p);
+        continue;
+      }
       try {
         const stat = await fs.promises.stat(p);
-        if (stat.isFile()) out.push({ filePath: p, stat });
+        if (stat.isFile()) out.push({ ...inspected, stat });
       } catch {
         this.extraRegisteredPaths.delete(p);
       }
@@ -206,10 +228,19 @@ export class InventoryService implements InventoryServiceContract {
     const links = this.store.listExternalLinks();
     return rawModels.map((m) => {
       const persistedNote = this.store.getNoteByFingerprint(m.fingerprint, m.id);
+      const effectiveNote = persistedNote ?? m.note;
       const externalLaunchTargets = this.computeContextualLaunchTargets(m, links);
+      const alignmentProfile = m.alignmentLocked
+        ? m.alignmentProfile
+        : detectAlignmentProfile({
+            name: m.name,
+            filePath: m.filePath,
+            tags: effectiveNote?.tags,
+          });
       return {
         ...m,
-        note: persistedNote ?? m.note,
+        alignmentProfile,
+        note: effectiveNote,
         externalLaunchTargets,
       };
     });
@@ -238,6 +269,30 @@ export class InventoryService implements InventoryServiceContract {
   }
 
   public async refreshInventory(): Promise<InventorySnapshot> {
+    if (this.activeRefreshPromise) {
+      this.pendingQueuedRefresh = true;
+      await this.activeRefreshPromise.catch(() => undefined);
+      if (this.activeRefreshPromise) {
+        return this.activeRefreshPromise;
+      }
+    }
+
+    const runPass = async (): Promise<InventorySnapshot> => {
+      let snapshot = await this.executeRefreshPass();
+      while (this.pendingQueuedRefresh) {
+        this.pendingQueuedRefresh = false;
+        snapshot = await this.executeRefreshPass();
+      }
+      return snapshot;
+    };
+
+    this.activeRefreshPromise = runPass().finally(() => {
+      this.activeRefreshPromise = null;
+    });
+    return this.activeRefreshPromise;
+  }
+
+  private async executeRefreshPass(): Promise<InventorySnapshot> {
     const startMs = performance.now();
     const nowIso = new Date().toISOString();
 
@@ -254,11 +309,34 @@ export class InventoryService implements InventoryServiceContract {
         Promise.all(this.scanDirectories.map((d) => walkModelFiles(d))),
       ]);
 
-    const dirFiles = [...dirFilesNested.flat(), ...await this.collectExtraRegisteredFiles()];
+    const rawDirFiles = [
+      ...dirFilesNested.flat(),
+      ...(await this.collectExtraRegisteredFiles()),
+    ];
     const runningOllamaMap = new Map(ollamaRunning.map((r) => [r.name, r]));
     const runningLlamaByPath = new Map(
       llamaProcesses.map((p) => [path.resolve(p.modelPath), p]),
     );
+
+    // Deduplicate artifacts sharing the same canonicalTargetPath (e.g. an older `model.gguf` alongside a new `model.gguf.part`)
+    const dedupedByCanonical = new Map<string, DiscoveredDiskArtifact>();
+    for (const candidate of rawDirFiles) {
+      const prevCand = dedupedByCanonical.get(candidate.canonicalTargetPath);
+      if (!prevCand) {
+        dedupedByCanonical.set(candidate.canonicalTargetPath, candidate);
+        continue;
+      }
+      if (runningLlamaByPath.has(prevCand.filePath)) {
+        continue;
+      }
+      if (
+        runningLlamaByPath.has(candidate.filePath) ||
+        candidate.stat.mtimeMs >= prevCand.stat.mtimeMs
+      ) {
+        dedupedByCanonical.set(candidate.canonicalTargetPath, candidate);
+      }
+    }
+    const dirFiles = Array.from(dedupedByCanonical.values());
 
     const existingModels = this.store.listModels();
     const existingById = new Map(existingModels.map((m) => [m.id, m]));
@@ -301,6 +379,13 @@ export class InventoryService implements InventoryServiceContract {
 
       const note = this.store.getNoteByFingerprint(fingerprint, id);
       const links = this.store.listExternalLinks();
+      const alignmentLocked = prev?.alignmentLocked ?? false;
+      const alignmentProfile = alignmentLocked
+        ? prev!.alignmentProfile
+        : detectAlignmentProfile({
+            name: tag.name,
+            tags: note?.tags,
+          });
 
       const record: ModelRecord = {
         id,
@@ -323,6 +408,8 @@ export class InventoryService implements InventoryServiceContract {
           ? prev.categoryConfidence
           : (prev?.categoryConfidence ?? heuristic.confidence),
         categoryLocked: prev?.categoryLocked ?? false,
+        alignmentProfile,
+        alignmentLocked,
         deprecationState: prev?.deprecationState ?? "active",
         supersededByModelId: prev?.supersededByModelId ?? null,
         deprecationReview: prev?.deprecationReview ?? null,
@@ -351,27 +438,28 @@ export class InventoryService implements InventoryServiceContract {
       }
     }
 
-    // 2. Reconcile Filesystem Models (.gguf, .safetensors, .pt, .bin, etc.)
-    for (const { filePath, stat } of dirFiles) {
-      const id = stableModelId("file", filePath);
+    // 2. Reconcile Filesystem Models (.gguf, .safetensors, .pt, .bin, and partial/active downloads)
+    for (const {
+      filePath,
+      canonicalTargetPath,
+      canonicalName,
+      isPartialSuffix,
+      stat,
+    } of dirFiles) {
+      const id = stableModelId("file", canonicalTargetPath);
       seenIds.add(id);
 
-      const mtimeKey = `${filePath}:${stat.size}:${Math.trunc(stat.mtimeMs)}`;
-      let scanVerdict = this.store.getCachedScan(mtimeKey);
-      if (!scanVerdict) {
-        scanVerdict = await this.malwareScanner.scanFile(filePath, 5000);
-        this.store.setCachedScan(mtimeKey, scanVerdict);
-      }
+      const isActivelyStreaming =
+        this.watcher?.isPathActivelyWriting(filePath) ?? false;
+      const isDownloading = isPartialSuffix || isActivelyStreaming;
 
-      const fileName = path.basename(filePath);
-      const fingerprint = `file:${filePath}`;
-
+      const fingerprint = `file:${canonicalTargetPath}`;
       const prev =
         existingById.get(id) ?? this.store.getModelByFingerprint(fingerprint);
 
       const identity = parseModelIdentity({
-        name: fileName,
-        filePath,
+        name: canonicalName,
+        filePath: canonicalTargetPath,
         fileSizeBytes: stat.size,
         isOllama: false,
       });
@@ -379,35 +467,64 @@ export class InventoryService implements InventoryServiceContract {
       const backend: RuntimeBackend =
         identity.format === "gguf" ? "llama_cpp" : "local_directory";
 
-      const procInfo = runningLlamaByPath.get(filePath);
       let runtimeState: RuntimeState = "downloaded";
       let processPid: number | null = null;
-      if (procInfo) {
-        runtimeState = procInfo.paused ? "paused" : "running";
-        processPid = procInfo.pid;
+      let securityScanStatus: ModelRecord["securityScanStatus"] = "pending";
+      let securityScanTag: ModelRecord["securityScanTag"] = "unverified";
+      let securityScanFindings: readonly string[] = [];
+      let sha256: string | null = null;
+
+      if (isDownloading) {
+        runtimeState = "downloading";
+      } else {
+        const mtimeKey = `${filePath}:${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+        let scanVerdict = this.store.getCachedScan(mtimeKey);
+        if (!scanVerdict) {
+          scanVerdict = await this.malwareScanner.scanFile(filePath, 5000);
+          this.store.setCachedScan(mtimeKey, scanVerdict);
+        }
+        securityScanStatus = scanVerdict.status;
+        securityScanTag = scanVerdict.tag;
+        securityScanFindings = scanVerdict.findings;
+        sha256 = scanVerdict.sha256;
+
+        const procInfo = runningLlamaByPath.get(filePath);
+        if (procInfo) {
+          runtimeState = procInfo.paused ? "paused" : "running";
+          processPid = procInfo.pid;
+        }
       }
 
       const heuristic = classifyModelHeuristic({
-        name: fileName,
+        name: canonicalName,
         family: identity.family,
         format: identity.format,
       });
 
       const note = this.store.getNoteByFingerprint(fingerprint, id);
       const links = this.store.listExternalLinks();
+      const alignmentLocked = prev?.alignmentLocked ?? false;
+      const alignmentProfile = alignmentLocked
+        ? prev!.alignmentProfile
+        : detectAlignmentProfile({
+            name: canonicalName,
+            filePath: canonicalTargetPath,
+            tags: note?.tags,
+          });
 
       // Invalidate trust override if SHA-256 changed
       const validTrustOverride =
+        !isDownloading &&
         prev?.trustedSha256Override &&
-        scanVerdict.sha256 &&
-        prev.trustedSha256Override === scanVerdict.sha256
+        sha256 &&
+        prev.trustedSha256Override === sha256
           ? prev.trustedSha256Override
           : null;
 
       const record: ModelRecord = {
         id,
         fingerprint,
-        name: fileName,
+        name: canonicalName,
         family: identity.family,
         familyVersion: identity.familyVersion,
         parameterCountBillions: identity.parameterCountBillions,
@@ -416,7 +533,7 @@ export class InventoryService implements InventoryServiceContract {
         filePath,
         fileSizeBytes: stat.size,
         estimatedRamBytes: estimateRamBytes(stat.size),
-        sha256: scanVerdict.sha256,
+        sha256,
         backend,
         runtimeState,
         processPid,
@@ -425,12 +542,14 @@ export class InventoryService implements InventoryServiceContract {
           ? prev.categoryConfidence
           : (prev?.categoryConfidence ?? heuristic.confidence),
         categoryLocked: prev?.categoryLocked ?? false,
-        deprecationState: prev?.deprecationState ?? "active",
-        supersededByModelId: prev?.supersededByModelId ?? null,
-        deprecationReview: prev?.deprecationReview ?? null,
-        securityScanStatus: scanVerdict.status,
-        securityScanTag: scanVerdict.tag,
-        securityScanFindings: scanVerdict.findings,
+        alignmentProfile,
+        alignmentLocked,
+        deprecationState: isDownloading ? "active" : (prev?.deprecationState ?? "active"),
+        supersededByModelId: isDownloading ? null : (prev?.supersededByModelId ?? null),
+        deprecationReview: isDownloading ? null : (prev?.deprecationReview ?? null),
+        securityScanStatus,
+        securityScanTag,
+        securityScanFindings,
         trustedSha256Override: validTrustOverride,
         note,
         externalLaunchTargets: [],
@@ -442,11 +561,13 @@ export class InventoryService implements InventoryServiceContract {
 
       const withTargets: ModelRecord = {
         ...record,
-        externalLaunchTargets: this.computeContextualLaunchTargets(record, links),
+        externalLaunchTargets: isDownloading
+          ? []
+          : this.computeContextualLaunchTargets(record, links),
       };
 
       this.store.upsertModel(withTargets, String(Math.trunc(stat.mtimeMs)));
-      if (!prev) {
+      if (!isDownloading && (!prev || prev.runtimeState === "downloading")) {
         newlyDiscoveredIds.push(id);
       }
     }
@@ -513,6 +634,15 @@ export class InventoryService implements InventoryServiceContract {
     const startMs = performance.now();
     const model = await this.getModelById(request.modelId);
     const fromState = model.runtimeState;
+
+    // REQ-INV-009: Prevent executing partial or actively downloading artifacts
+    if (model.runtimeState === "downloading") {
+      throw new ContractDomainError({
+        code: "VALIDATION_ERROR",
+        requirementId: "REQ-INV-009",
+        message: `Cannot ${request.action} "${model.name}" while it is still downloading on disk.`,
+      });
+    }
 
     // REQ-INV-004: Block unsafe model execution without matching SHA-256 trust override
     if (request.action === "load" || request.action === "resume") {
@@ -700,8 +830,16 @@ export class InventoryService implements InventoryServiceContract {
       updatedAt: new Date().toISOString(),
     };
     this.store.saveNote(model.fingerprint, note);
+    const nextAlignment = model.alignmentLocked
+      ? model.alignmentProfile
+      : detectAlignmentProfile({
+          name: model.name,
+          filePath: model.filePath,
+          tags: note.tags,
+        });
     this.store.upsertModel({
       ...model,
+      alignmentProfile: nextAlignment,
       note,
       updatedAt: note.updatedAt,
     });

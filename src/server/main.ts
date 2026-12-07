@@ -33,7 +33,11 @@ async function main(): Promise<void> {
     .map((dir) => expandHomePath(dir, homeDir));
 
   const defaultScanDirs = Array.from(
-    new Set([path.resolve("data/models"), ...extraScanDirs]),
+    new Set([
+      path.resolve("data/models"),
+      expandHomePath("~/models", homeDir),
+      ...extraScanDirs,
+    ]),
   );
 
   const system = await createLocalModelSystem({
@@ -41,6 +45,7 @@ async function main(): Promise<void> {
     scanDirectories: defaultScanDirs,
     downloadDirectory: path.resolve("data/models"),
     telemetryLogPath: path.resolve("logs/otel-traces.jsonl"),
+    watchDirectories: true,
   });
 
   // Initial non-blocking discovery and ecosystem probe

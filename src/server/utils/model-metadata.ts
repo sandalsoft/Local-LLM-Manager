@@ -1,4 +1,7 @@
-import type { ModelCategory } from "../../../contracts/index.js";
+import type {
+  AlignmentProfile,
+  ModelCategory,
+} from "../../../contracts/index.js";
 
 export interface ParsedModelIdentity {
   readonly family: string;
@@ -360,4 +363,39 @@ export function classifyModelHeuristic(params: {
   }
 
   return { category: "general_purpose", confidence: 0.45 };
+}
+
+export function detectAlignmentProfile(params: {
+  readonly name: string;
+  readonly filePath?: string | null;
+  readonly repoId?: string | null;
+  readonly tags?: readonly string[];
+}): AlignmentProfile {
+  const normalizedTags = (params.tags ?? []).map((t) => t.replace(/^#+/, ""));
+  const haystack = [
+    params.name,
+    params.filePath ?? "",
+    params.repoId ?? "",
+    ...normalizedTags,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  if (
+    /(?:^|[-_.:/\s#])(abliterated|abliteration|ablated|lorablated|orthogonalized|ortho|heretic|dealigned|de[-_]aligned)(?:$|[-_.:/\s])/i.test(
+      haystack,
+    )
+  ) {
+    return "ablated";
+  }
+
+  if (
+    /(?:^|[-_.:/\s#])(uncensored|unfiltered|unrestricted|unaligned|dolphin|josiefied|liberated|derestricted)(?:$|[-_.:/\s])/i.test(
+      haystack,
+    )
+  ) {
+    return "uncensored";
+  }
+
+  return "aligned";
 }

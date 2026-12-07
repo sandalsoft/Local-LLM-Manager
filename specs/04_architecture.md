@@ -54,7 +54,7 @@ flowchart TD
 - **`POST /api/inventory/refresh`** — Triggers full runtime + directory scan, incremental `(path, size, mtime_ns)` malware verification, categorization, and deprecation pass (`<= 2000ms p95`).
 - **`POST /api/models/:id/lifecycle`** — Executes `load`, `pause`, `resume`, or `unload` (`SIGSTOP`/`SIGCONT`/`SIGTERM` for `llama_cpp`; `keep_alive` transitions for `ollama`), enforcing `SecurityScanStatus` and `MemoryBudget` gates.
 - **`POST /api/models/:id/security-override`** — Persists two-step SHA-256 operator trust override for an `unsafe` artifact.
-- **`PUT /api/models/:id/note` & `PUT /api/models/:id/category`** — Persists `ModelNote` markdown/tags and `category_locked = true` override.
+- **`PUT /api/models/:id/note`, `PUT /api/models/:id/category` & `PUT /api/models/:id/alignment`** — Persists `ModelNote` markdown/tags, `category_locked = true` override, and manual `AlignmentProfile` (`aligned` | `ablated` | `uncensored` | `null` auto-reset).
 - **`POST /api/models/:id/deprecation-action`** — Executes `"dismiss"` (`Keep Both`) or confirmed `"unload_and_delete"` (`confirm_delete_weights = true` + matching model ID).
 - **`POST /api/ingestion/resolve`** — Resolves pasted HF URL / X post URL / post text into ranked `QuantizationCandidate[]` with community GGUF lookup and `?securityStatus=true` metadata (`<= 3000ms p95`).
 - **`POST /api/ingestion/jobs` & `POST /api/ingestion/jobs/:id/control`** — Starts, pauses, resumes (HTTP `Range`), or cancels downloads after pre-flight disk check (`>= 1.1x size + 10 GB`).

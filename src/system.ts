@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type {
   CreateLocalModelSystem,
@@ -15,6 +16,7 @@ import {
 } from "./server/ports/default-ports.js";
 import { StaticMalwareScanner } from "./server/security/malware-scanner.js";
 import { ArenaService } from "./server/services/arena-service.js";
+import { BlacklistService } from "./server/services/blacklist-service.js";
 import { EcosystemService } from "./server/services/ecosystem-service.js";
 import { SmartIngestionService } from "./server/services/ingestion-service.js";
 import { IntelligenceService } from "./server/services/intelligence-service.js";
@@ -40,9 +42,24 @@ export const createLocalModelSystem: CreateLocalModelSystem = async (
       : new DefaultLlmClassificationPort(ollamaPort);
 
   const resolvedDownloadDir = path.resolve(config.downloadDirectory);
-  const dedupedScanDirs = Array.from(
-    new Set(config.scanDirectories.map((d) => path.resolve(d))),
-  );
+  const seenDirKeys = new Set<string>();
+  const dedupedScanDirs: string[] = [];
+  for (const rawDir of config.scanDirectories) {
+    const resolved = path.resolve(rawDir);
+    let dedupeKey = resolved;
+    try {
+      if (fs.existsSync(resolved)) {
+        const st = fs.statSync(resolved);
+        dedupeKey = `inode:${st.dev}:${st.ino}`;
+      }
+    } catch {
+      // fall back to resolved path
+    }
+    if (!seenDirKeys.has(dedupeKey)) {
+      seenDirKeys.add(dedupeKey);
+      dedupedScanDirs.push(resolved);
+    }
+  }
 
   // Initialize EcosystemService first so default ComfyUI/OpenWebUI entries are seeded (REQ-ECO-001)
   const ecosystem = new EcosystemService(store, hostProbePort, telemetry);
@@ -73,6 +90,12 @@ export const createLocalModelSystem: CreateLocalModelSystem = async (
     ecosystem,
   });
 
+  const blacklist = new BlacklistService(
+    store,
+    huggingFacePort,
+    xSyndicationPort,
+  );
+
   const ingestion = new SmartIngestionService(
     store,
     inventory,
@@ -83,6 +106,7 @@ export const createLocalModelSystem: CreateLocalModelSystem = async (
     hostProbePort,
     resolvedDownloadDir,
     telemetry,
+    blacklist,
   );
 
   const arena = new ArenaService(
@@ -93,16 +117,22 @@ export const createLocalModelSystem: CreateLocalModelSystem = async (
     telemetry,
   );
 
+  if (config.watchDirectories) {
+    inventory.startDirectoryWatcher(config.watchSettleMs);
+  }
+
   return {
     inventory,
     malwareScanner,
     categorization: intelligence,
     deprecation: intelligence,
+    blacklist,
     ingestion,
     arena,
     ecosystem,
     telemetry,
     async close(): Promise<void> {
+      inventory.stopDirectoryWatcher();
       store.close();
     },
   };

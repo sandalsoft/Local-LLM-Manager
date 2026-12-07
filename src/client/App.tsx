@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, MessageSquare, RefreshCw, Sparkles } from "lucide-react";
+import { Ban, Boxes, MessageSquare, RefreshCw, Sparkles } from "lucide-react";
 import { api, type ModelRecord } from "./api.js";
 import { ArenaView } from "./components/ArenaView.js";
+import { BlacklistView } from "./components/BlacklistView.js";
 import { EcosystemBar } from "./components/EcosystemBar.js";
 import { InventoryView } from "./components/InventoryView.js";
 import { ModelDetailDrawer } from "./components/ModelDetailDrawer.js";
@@ -10,7 +11,9 @@ import { SmartIngestModal } from "./components/SmartIngestModal.js";
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<"inventory" | "arena">("inventory");
+  const [activeTab, setActiveTab] = useState<
+    "inventory" | "arena" | "blacklist"
+  >("inventory");
   const [ingestOpen, setIngestOpen] = useState(false);
   const [detailModelId, setDetailModelId] = useState<string | null>(null);
   const [selectedArenaIds, setSelectedArenaIds] = useState<string[]>([]);
@@ -39,7 +42,13 @@ export const App: React.FC = () => {
     queryFn: api.listArenaSessions,
   });
 
+  const blacklistQuery = useQuery({
+    queryKey: ["blacklist"],
+    queryFn: api.listBlacklist,
+  });
+
   const models = inventoryQuery.data?.models ?? [];
+  const blacklistEntries = blacklistQuery.data?.entries ?? [];
   const detailModel: ModelRecord | null =
     models.find((m) => m.id === detailModelId) ?? null;
 
@@ -122,6 +131,22 @@ export const App: React.FC = () => {
                   </span>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("blacklist")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                  activeTab === "blacklist"
+                    ? "bg-slate-800 text-white shadow-xs"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <Ban className="h-3.5 w-3.5" /> Blacklist
+                {blacklistEntries.length > 0 && (
+                  <span className="rounded-full bg-rose-500/30 px-1.5 text-[10px] text-rose-200">
+                    {blacklistEntries.length}
+                  </span>
+                )}
+              </button>
             </nav>
 
             <button
@@ -174,7 +199,7 @@ export const App: React.FC = () => {
               void queryClient.invalidateQueries({ queryKey: ["inventory"] })
             }
           />
-        ) : (
+        ) : activeTab === "arena" ? (
           <ArenaView
             models={models}
             memoryBudget={inventoryQuery.data?.memoryBudget}
@@ -185,6 +210,13 @@ export const App: React.FC = () => {
               void queryClient.invalidateQueries({ queryKey: ["arenaSessions"] });
               void queryClient.invalidateQueries({ queryKey: ["inventory"] });
             }}
+          />
+        ) : (
+          <BlacklistView
+            entries={blacklistEntries}
+            onChanged={() =>
+              void queryClient.invalidateQueries({ queryKey: ["blacklist"] })
+            }
           />
         )}
       </main>
@@ -197,6 +229,9 @@ export const App: React.FC = () => {
           void queryClient.invalidateQueries({ queryKey: ["ingestionJobs"] });
           void queryClient.invalidateQueries({ queryKey: ["inventory"] });
         }}
+        onBlacklistChanged={() =>
+          void queryClient.invalidateQueries({ queryKey: ["blacklist"] })
+        }
       />
 
       <ModelDetailDrawer
@@ -204,6 +239,9 @@ export const App: React.FC = () => {
         onClose={() => setDetailModelId(null)}
         onUpdated={() =>
           void queryClient.invalidateQueries({ queryKey: ["inventory"] })
+        }
+        onBlacklistChanged={() =>
+          void queryClient.invalidateQueries({ queryKey: ["blacklist"] })
         }
       />
     </div>

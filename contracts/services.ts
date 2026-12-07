@@ -1,7 +1,10 @@
 import type {
+  AlignmentProfile,
   ArenaSession,
   ArenaTurn,
   ArenaVoteChoice,
+  BlacklistEntry,
+  BlacklistTargetKind,
   ExternalAppLink,
   IngestionJob,
   MemoryBudget,
@@ -212,6 +215,10 @@ export interface CategorizationResult {
 export interface CategorizationEngineContract {
   classifyModel(modelId: string): Promise<CategorizationResult>;
   setManualCategory(modelId: string, category: ModelCategory): Promise<ModelRecord>;
+  setManualAlignment(
+    modelId: string,
+    alignmentProfile: AlignmentProfile | null,
+  ): Promise<ModelRecord>;
 }
 
 export interface DeprecationEngineContract {
@@ -234,6 +241,34 @@ export interface LinkResolutionPreview {
   readonly candidateRepos: readonly string[];
   readonly candidates: readonly QuantizationCandidate[];
   readonly recommendedCandidate: QuantizationCandidate | null;
+  readonly blacklistMatches: readonly BlacklistEntry[];
+}
+
+export interface BlacklistAdditionResult {
+  readonly primaryEntry: BlacklistEntry;
+  readonly entries: readonly BlacklistEntry[];
+}
+
+export interface BlacklistTargetQuery {
+  readonly resolvedRepoId?: string | null;
+  readonly candidateRepoId?: string | null;
+  readonly fileName?: string | null;
+  readonly downloadUrl?: string | null;
+  readonly sourceInput?: string | null;
+}
+
+export interface BlacklistServiceContract {
+  listEntries(): Promise<readonly BlacklistEntry[]>;
+  addEntry(params: {
+    readonly input: string;
+    readonly kind?: "auto" | BlacklistTargetKind;
+    readonly repoId?: string | null;
+  }): Promise<BlacklistAdditionResult>;
+  removeEntries(params: {
+    readonly ids: readonly string[];
+    readonly acknowledgment: string;
+  }): Promise<{ readonly removedIds: readonly string[] }>;
+  checkTarget(query: BlacklistTargetQuery): Promise<readonly BlacklistEntry[]>;
 }
 
 export interface SmartIngestionServiceContract {
@@ -316,6 +351,8 @@ export interface SystemConfig {
   readonly telemetryLogPath?: string;
   readonly osSafetyReserveBytes?: number;
   readonly monthlyCloudBudgetUsd?: number;
+  readonly watchDirectories?: boolean;
+  readonly watchSettleMs?: number;
   readonly ports?: {
     readonly ollama?: OllamaPortContract;
     readonly llamaCpp?: LlamaCppPortContract;
@@ -331,6 +368,7 @@ export interface LocalModelSystem {
   readonly malwareScanner: MalwareScannerContract;
   readonly categorization: CategorizationEngineContract;
   readonly deprecation: DeprecationEngineContract;
+  readonly blacklist: BlacklistServiceContract;
   readonly ingestion: SmartIngestionServiceContract;
   readonly arena: ArenaOrchestratorContract;
   readonly ecosystem: EcosystemServiceContract;
